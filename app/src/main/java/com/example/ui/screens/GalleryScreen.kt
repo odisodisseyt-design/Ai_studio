@@ -113,16 +113,21 @@ fun GalleryScreen(
                         label = { Text("Все") },
                     )
                     FilterChip(
-                        selected = state.galleryFilterPreset == ServerPresetType.LILIPIXEL,
-                        onClick = { onSelectPresetFilter(ServerPresetType.LILIPIXEL) },
-                        label = { Text("LiliPixel") },
+                        selected = state.galleryFilterPreset == ServerPresetType.SD15_REDMOND,
+                        onClick = { onSelectPresetFilter(ServerPresetType.SD15_REDMOND) },
+                        label = { Text("SD 1.5") },
                     )
                     FilterChip(
                         selected = state.galleryFilterPreset == ServerPresetType.NGENSPRITE,
                         onClick = { onSelectPresetFilter(ServerPresetType.NGENSPRITE) },
                         label = { Text("NgenSprite") },
                     )
-                    listOf(16, 32, 64, 128).forEach { sz ->
+                    FilterChip(
+                        selected = state.galleryFilterPreset == ServerPresetType.CUSTOM,
+                        onClick = { onSelectPresetFilter(ServerPresetType.CUSTOM) },
+                        label = { Text("Свой") },
+                    )
+                    listOf(32, 64, 128, 256, 512).forEach { sz ->
                         FilterChip(
                             selected = state.galleryFilterSize == sz,
                             onClick = { onSelectSizeFilter(sz) },

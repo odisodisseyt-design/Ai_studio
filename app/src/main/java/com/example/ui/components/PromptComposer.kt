@@ -60,6 +60,7 @@ import com.example.data.CameraView
 import com.example.data.GenerationParams
 import com.example.data.NgenEngine
 import com.example.data.PixelLabMode
+import com.example.data.SdSampler
 import com.example.data.ServerPresetType
 import com.example.data.TilesetFormat
 import com.example.data.local.ServerProfileEntity
@@ -84,8 +85,12 @@ fun PromptComposer(
     onCancel: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val preset = activeServer?.presetEnum ?: ServerPresetType.CUSTOM
-    val sizes = if (preset == ServerPresetType.LILIPIXEL) listOf(16, 32, 64) else listOf(16, 32, 64, 128)
+    val preset = activeServer?.presetEnum ?: ServerPresetType.SD15_REDMOND
+    val sizes = when (preset) {
+        ServerPresetType.SD15_REDMOND -> listOf(256, 384, 512, 768)
+        ServerPresetType.NGENSPRITE -> listOf(16, 32, 64, 128)
+        ServerPresetType.CUSTOM -> listOf(32, 64, 128, 512)
+    }
 
     Surface(
         modifier = modifier.fillMaxWidth(),
@@ -228,14 +233,7 @@ fun PromptComposer(
                     FilterChip(
                         selected = selected,
                         onClick = {
-                            onParamsChange { cur ->
-                                cur.copy(
-                                    size = sz,
-                                    steps = if (preset == ServerPresetType.LILIPIXEL) {
-                                        if (sz == 64) 50 else 30
-                                    } else cur.steps,
-                                )
-                            }
+                            onParamsChange { cur -> cur.copy(size = sz) }
                         },
                         label = { Text("${sz}px", style = MaterialTheme.typography.labelMedium) },
                         colors = FilterChipDefaults.filterChipColors(
@@ -257,27 +255,25 @@ fun PromptComposer(
                     },
                 )
 
-                if (preset == ServerPresetType.LILIPIXEL && params.size <= 32) {
+                if (preset == ServerPresetType.SD15_REDMOND) {
                     FilterChip(
-                        selected = params.transparentBg,
-                        onClick = { onParamsChange { it.copy(transparentBg = !it.transparentBg) } },
-                        label = { Text("RGBA фон", style = MaterialTheme.typography.labelMedium) },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
-                            selectedLabelColor = MaterialTheme.colorScheme.secondary,
-                        ),
-                    )
-                }
-
-                if (preset == ServerPresetType.LILIPIXEL && params.size == 64) {
-                    FilterChip(
-                        selected = params.realismMode,
-                        onClick = { onParamsChange { it.copy(realismMode = !it.realismMode) } },
-                        label = { Text("Реализм", style = MaterialTheme.typography.labelMedium) },
+                        selected = params.autoTriggerWords,
+                        onClick = { onParamsChange { it.copy(autoTriggerWords = !it.autoTriggerWords) } },
+                        label = { Text("PixArFK", style = MaterialTheme.typography.labelMedium) },
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = MaterialTheme.colorScheme.tertiaryContainer,
                             selectedLabelColor = MaterialTheme.colorScheme.tertiary,
                         ),
+                    )
+                    FilterChip(
+                        selected = false,
+                        onClick = onToggleParams,
+                        label = {
+                            Text(
+                                text = "LoRA ${String.format(Locale.US, "%.1f", params.loraWeight)}",
+                                style = MaterialTheme.typography.labelMedium,
+                            )
+                        },
                     )
                 }
             }
@@ -306,9 +302,7 @@ fun PromptComposer(
                         ) {
                             Text("Шаги: ${params.steps}", style = MaterialTheme.typography.titleSmall)
                             Text(
-                                text = if (preset == ServerPresetType.LILIPIXEL) {
-                                    "рек: 30 (16/32) • 50 (64)"
-                                } else "10–60 шагов",
+                                text = "рек: 20–30 шагов",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -331,7 +325,7 @@ fun PromptComposer(
                                 style = MaterialTheme.typography.titleSmall,
                             )
                             Text(
-                                text = "рек: 3.0–3.5",
+                                text = "рек: 5.0–7.0",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -396,6 +390,70 @@ fun PromptComposer(
                             textStyle = MaterialTheme.typography.bodySmall,
                         )
 
+                        if (preset == ServerPresetType.SD15_REDMOND) {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        text = "Сила LoRA PixelArtRedmond: ${String.format(Locale.US, "%.2f", params.loraWeight)}",
+                                        style = MaterialTheme.typography.titleSmall,
+                                    )
+                                    Text(
+                                        text = "рек: 0.7–1.0",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                Slider(
+                                    value = params.loraWeight,
+                                    onValueChange = {
+                                        val r = (it * 20).toInt() / 20f
+                                        onParamsChange { p -> p.copy(loraWeight = r) }
+                                    },
+                                    valueRange = 0.2f..1.2f,
+                                )
+
+                                Text("Сэмплер SD 1.5", style = MaterialTheme.typography.titleSmall)
+                                Row(
+                                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    SdSampler.entries.forEach { s ->
+                                        FilterChip(
+                                            selected = params.samplerName == s.id,
+                                            onClick = { onParamsChange { it.copy(samplerName = s.id) } },
+                                            label = { Text(s.label, style = MaterialTheme.typography.labelSmall) },
+                                        )
+                                    }
+                                }
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "Авто-триггеры: pixel art, PixArFK",
+                                            style = MaterialTheme.typography.bodySmall,
+                                        )
+                                        Text(
+                                            text = "Нужны для активации стиля PixelArtRedmond",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                    Switch(
+                                        checked = params.autoTriggerWords,
+                                        onCheckedChange = { onParamsChange { p -> p.copy(autoTriggerWords = it) } },
+                                    )
+                                }
+                            }
+                        }
+
                         if (preset == ServerPresetType.NGENSPRITE) {
                             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Text("Движок NgenSprite", style = MaterialTheme.typography.titleSmall)
@@ -411,39 +469,6 @@ fun PromptComposer(
                                         )
                                     }
                                 }
-                            }
-                        }
-
-                        if (preset == ServerPresetType.LILIPIXEL) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = if (params.size <= 32) {
-                                            "Авто-суффикс: transparent background"
-                                        } else {
-                                            "Режим реализма (64×64): realistic photo,"
-                                        },
-                                        style = MaterialTheme.typography.bodySmall,
-                                    )
-                                    Text(
-                                        text = "Совет из карточки модели Pinkstack/LiliPixel-V1-190M",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                                Switch(
-                                    checked = if (params.size <= 32) params.transparentBg else params.realismMode,
-                                    onCheckedChange = { checked ->
-                                        onParamsChange {
-                                            if (it.size <= 32) it.copy(transparentBg = checked)
-                                            else it.copy(realismMode = checked)
-                                        }
-                                    },
-                                )
                             }
                         }
                     }

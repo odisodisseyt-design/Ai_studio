@@ -108,7 +108,7 @@ fun ServersScreen(
                         style = MaterialTheme.typography.headlineSmall,
                     )
                     Text(
-                        text = "Wi-Fi LAN • LiliPixel & NgenSprite",
+                        text = "Wi-Fi LAN • NgenSprite & SD 1.5",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -172,12 +172,12 @@ fun ServersScreen(
                         )
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Скрипт-мост для ПК (FastAPI)",
+                                text = "Гайд по ПК (NgenSprite / A1111)",
                                 style = MaterialTheme.typography.titleMedium,
                                 color = MaterialTheme.colorScheme.primary,
                             )
                             Text(
-                                text = "Готовый lilipixel_server.py для LiliPixel-V1-190M и гайд по NgenSprite MCP.",
+                                text = "Настройка NgenSprite MCP, AUTOMATIC1111 (--api) и скрипт sd15_redmond_server.py.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurface,
                             )
@@ -206,9 +206,12 @@ fun ServersScreen(
     if (showAddDialog) {
         ServerEditorDialog(
             initial = ServerProfileEntity(
-                name = "Мой ПК",
-                presetType = ServerPresetType.CUSTOM.name,
-                baseUrl = "http://192.168.1.100:8000",
+                name = "SD 1.5 + PixelArtRedmond",
+                presetType = ServerPresetType.SD15_REDMOND.name,
+                baseUrl = "http://192.168.1.100:7860",
+                protocol = ProtocolAdapter.SD_WEBUI.name,
+                generatePath = ProtocolAdapter.SD_WEBUI.defaultPath,
+                healthPath = ProtocolAdapter.SD_WEBUI.defaultHealthPath,
             ),
             onDismiss = { showAddDialog = false },
             onSave = {
@@ -242,8 +245,8 @@ private fun ServerProfileCard(
     onDelete: () -> Unit,
 ) {
     val accent = when (server.presetEnum) {
-        ServerPresetType.LILIPIXEL -> MaterialTheme.colorScheme.tertiary
         ServerPresetType.NGENSPRITE -> MaterialTheme.colorScheme.secondary
+        ServerPresetType.SD15_REDMOND -> StatusAmber
         ServerPresetType.CUSTOM -> MaterialTheme.colorScheme.primary
     }
     val dotColor = when (status.state) {
@@ -428,7 +431,7 @@ private fun ServerEditorDialog(
                     value = baseUrl,
                     onValueChange = { baseUrl = it },
                     label = { Text("Адрес ПК (IP:порт)") },
-                    placeholder = { Text("http://192.168.1.100:8000") },
+                    placeholder = { Text("http://192.168.1.100:7860") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                     textStyle = MaterialTheme.typography.labelMedium,
@@ -543,14 +546,14 @@ private fun ServerEditorDialog(
                         initial.copy(
                             name = name.trim().ifEmpty { preset.displayName },
                             presetType = preset.name,
-                            baseUrl = baseUrl.trim().ifEmpty { "http://192.168.1.100:8000" },
+                            baseUrl = baseUrl.trim().ifEmpty { "http://192.168.1.100:7860" },
                             protocol = protocol.name,
                             generatePath = generatePath.trim().ifEmpty { protocol.defaultPath },
                             healthPath = healthPath.trim().ifEmpty { protocol.defaultHealthPath },
                             mcpToolName = mcpToolName.trim().ifEmpty { "generate_sprite" },
                             engine = engine,
                             apiKey = apiKey.trim(),
-                            timeoutSeconds = (timeoutText.toIntOrNull() ?: 120).coerceIn(15, 600),
+                            timeoutSeconds = (timeoutText.toIntOrNull() ?: 180).coerceIn(15, 600),
                         )
                     )
                 },

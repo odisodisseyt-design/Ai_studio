@@ -518,11 +518,11 @@ private fun EmptyChatWelcome(
                 ) {
                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                         Text(
-                            text = activeServer?.name ?: "LiliPixel / NgenSprite",
+                            text = activeServer?.name ?: "SD 1.5 / NgenSprite",
                             style = MaterialTheme.typography.titleSmall,
                             color = when (activeServer?.presetEnum) {
                                 ServerPresetType.NGENSPRITE -> MaterialTheme.colorScheme.secondary
-                                ServerPresetType.LILIPIXEL -> MaterialTheme.colorScheme.tertiary
+                                ServerPresetType.SD15_REDMOND -> StatusAmber
                                 else -> MaterialTheme.colorScheme.primary
                             },
                         )
@@ -738,7 +738,7 @@ private fun ModelSpritesBubble(
                             style = MaterialTheme.typography.labelMedium,
                             color = when (message.presetEnum) {
                                 ServerPresetType.NGENSPRITE -> MaterialTheme.colorScheme.secondary
-                                ServerPresetType.LILIPIXEL -> MaterialTheme.colorScheme.tertiary
+                                ServerPresetType.SD15_REDMOND -> StatusAmber
                                 else -> MaterialTheme.colorScheme.primary
                             },
                         )

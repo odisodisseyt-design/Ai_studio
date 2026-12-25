@@ -39,28 +39,32 @@ abstract class SpriteChatDatabase : RoomDatabase() {
             }
         }
 
+        fun sd15RedmondProfile(): ServerProfileEntity = ServerProfileEntity(
+            name = "SD 1.5 + PixelArtRedmond",
+            presetType = ServerPresetType.SD15_REDMOND.name,
+            baseUrl = "http://192.168.1.100:7860",
+            protocol = ProtocolAdapter.SD_WEBUI.name,
+            generatePath = ProtocolAdapter.SD_WEBUI.defaultPath,
+            healthPath = ProtocolAdapter.SD_WEBUI.defaultHealthPath,
+            engine = NgenEngine.SD15.id,
+            timeoutSeconds = 180,
+        )
+
+        fun ngenSpriteProfile(): ServerProfileEntity = ServerProfileEntity(
+            name = "NgenSprite",
+            presetType = ServerPresetType.NGENSPRITE.name,
+            baseUrl = "http://192.168.1.100:8081",
+            protocol = ProtocolAdapter.BRIDGE_REST.name,
+            generatePath = ProtocolAdapter.BRIDGE_REST.defaultPath,
+            healthPath = ProtocolAdapter.BRIDGE_REST.defaultHealthPath,
+            mcpToolName = "generate_sprite",
+            engine = NgenEngine.AUTO.id,
+            timeoutSeconds = 180,
+        )
+
         fun defaultServerProfiles(): List<ServerProfileEntity> = listOf(
-            ServerProfileEntity(
-                name = "LiliPixel-V1-190M",
-                presetType = ServerPresetType.LILIPIXEL.name,
-                baseUrl = "http://192.168.1.100:8000",
-                protocol = ProtocolAdapter.BRIDGE_REST.name,
-                generatePath = ProtocolAdapter.BRIDGE_REST.defaultPath,
-                healthPath = ProtocolAdapter.BRIDGE_REST.defaultHealthPath,
-                engine = NgenEngine.LILIPIXEL.id,
-                timeoutSeconds = 120,
-            ),
-            ServerProfileEntity(
-                name = "NgenSprite",
-                presetType = ServerPresetType.NGENSPRITE.name,
-                baseUrl = "http://192.168.1.100:8081",
-                protocol = ProtocolAdapter.BRIDGE_REST.name,
-                generatePath = ProtocolAdapter.BRIDGE_REST.defaultPath,
-                healthPath = ProtocolAdapter.BRIDGE_REST.defaultHealthPath,
-                mcpToolName = "generate_sprite",
-                engine = NgenEngine.AUTO.id,
-                timeoutSeconds = 180,
-            ),
+            sd15RedmondProfile(),
+            ngenSpriteProfile(),
         )
     }
 }

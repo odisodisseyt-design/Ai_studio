@@ -278,9 +278,9 @@ class SpriteChatViewModel(
         _params.update {
             it.copy(
                 size = suggestion.size,
-                steps = if (suggestion.size >= 64) 50 else 30,
+                steps = 25,
+                guidanceScale = 6.0f,
                 transparentBg = suggestion.transparent,
-                realismMode = suggestion.realism,
                 mode = suggestion.mode,
                 cameraView = suggestion.cameraView,
                 animationAction = suggestion.animationAction,
@@ -314,8 +314,25 @@ class SpriteChatViewModel(
             val srv = uiState.value.servers.find { it.id == serverId }
             if (srv != null) {
                 _params.update { p ->
-                    val nextSize = if (srv.presetEnum == ServerPresetType.LILIPIXEL && p.size > 64) 32 else p.size
-                    p.copy(size = nextSize, engine = srv.engine)
+                    when (srv.presetEnum) {
+                        ServerPresetType.SD15_REDMOND -> p.copy(
+                            size = if (p.size < 256) 512 else p.size,
+                            steps = 25,
+                            guidanceScale = 6.0f,
+                            loraWeight = 0.8f,
+                            autoTriggerWords = true,
+                            engine = srv.engine,
+                        )
+                        ServerPresetType.NGENSPRITE -> p.copy(
+                            size = if (p.size > 128) 64 else p.size,
+                            steps = 25,
+                            guidanceScale = 5.0f,
+                            engine = srv.engine,
+                        )
+                        ServerPresetType.CUSTOM -> p.copy(
+                            engine = srv.engine,
+                        )
+                    }
                 }
             }
         }
@@ -342,12 +359,11 @@ class SpriteChatViewModel(
         _promptText.value = message.text
         _params.update {
             it.copy(
-                size = if (message.width in listOf(16, 32, 64, 128)) message.width else it.size,
+                size = if (message.width in listOf(16, 32, 64, 128, 256, 384, 512, 768)) message.width else it.size,
                 steps = message.steps,
                 guidanceScale = message.guidanceScale,
                 seed = message.seed,
                 transparentBg = message.transparentBg,
-                realismMode = message.realismMode,
                 engine = message.engine,
             )
         }
@@ -501,13 +517,12 @@ class SpriteChatViewModel(
         val prompt = message.effectivePrompt.ifBlank { message.text }
         _params.update {
             it.copy(
-                size = message.width,
+                size = if (message.width in listOf(16, 32, 64, 128, 256, 384, 512, 768)) message.width else it.size,
                 steps = message.steps,
                 guidanceScale = message.guidanceScale,
                 seed = message.seed,
                 batchSize = message.batchSize,
                 transparentBg = message.transparentBg,
-                realismMode = message.realismMode,
                 engine = message.engine,
             )
         }
@@ -518,7 +533,7 @@ class SpriteChatViewModel(
         val nextSeed = (sprite.seed ?: (System.currentTimeMillis() % 100000)) + 1L
         _params.update {
             it.copy(
-                size = if (sprite.width in listOf(16, 32, 64, 128)) sprite.width else it.size,
+                size = if (sprite.width in listOf(16, 32, 64, 128, 256, 384, 512, 768)) sprite.width else it.size,
                 steps = sprite.steps,
                 guidanceScale = sprite.guidanceScale,
                 seed = nextSeed,
@@ -613,7 +628,7 @@ class SpriteChatViewModel(
         _promptText.value = sprite.prompt
         _params.update {
             it.copy(
-                size = if (sprite.width in listOf(16, 32, 64, 128)) sprite.width else it.size,
+                size = if (sprite.width in listOf(16, 32, 64, 128, 256, 384, 512, 768)) sprite.width else it.size,
                 steps = sprite.steps,
                 guidanceScale = sprite.guidanceScale,
                 seed = sprite.seed,

@@ -16,6 +16,9 @@ interface ServerDao {
     @Query("SELECT COUNT(*) FROM server_profiles")
     suspend fun count(): Int
 
+    @Query("SELECT COUNT(*) FROM server_profiles WHERE presetType = :presetType")
+    suspend fun countByPreset(presetType: String): Int
+
     @Query("SELECT * FROM server_profiles WHERE id = :id LIMIT 1")
     suspend fun getById(id: Long): ServerProfileEntity?
 
@@ -30,6 +33,9 @@ interface ServerDao {
 
     @Delete
     suspend fun delete(server: ServerProfileEntity)
+
+    @Query("DELETE FROM server_profiles WHERE presetType = 'LILIPIXEL'")
+    suspend fun deleteLegacyLiliPixel()
 }
 
 @Dao

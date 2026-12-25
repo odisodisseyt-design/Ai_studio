@@ -53,7 +53,7 @@ class LocalPixelClient {
         val baseUrl = normalizeBaseUrl(server.baseUrl)
             ?: return@withContext ServerConnectionStatus(
                 state = ConnectionState.OFFLINE,
-                message = "Некорректный URL. Пример: http://192.168.1.100:8000",
+                message = "Некорректный URL. Пример: http://192.168.1.100:7860",
                 checkedAt = System.currentTimeMillis(),
             )
 
@@ -261,7 +261,6 @@ class LocalPixelClient {
                 put("guidance_scale", params.guidanceScale.toDouble())
                 put("batch_size", batchCount)
                 put("transparent_background", params.transparentBg)
-                put("realism_mode", params.realismMode)
                 put("mode", params.mode.id)
                 put("camera_view", params.cameraView.id)
                 if (params.mode == com.example.data.PixelLabMode.ANIMATE) {
@@ -282,6 +281,10 @@ class LocalPixelClient {
                 }
                 if (server.presetEnum == ServerPresetType.NGENSPRITE) {
                     put("engine", params.engine.ifBlank { server.engine })
+                }
+                if (server.presetEnum == ServerPresetType.SD15_REDMOND) {
+                    put("lora_weight", params.loraWeight.toDouble())
+                    put("sampler_name", params.samplerName)
                 }
                 if (refB64 != null) {
                     put("image_base64", refB64)
@@ -322,12 +325,26 @@ class LocalPixelClient {
             }
 
             ProtocolAdapter.SD_WEBUI -> JSONObject().apply {
-                put("prompt", prompt)
-                if (params.negativePrompt.isNotBlank()) put("negative_prompt", params.negativePrompt.trim())
+                val sdPrompt = if (server.presetEnum == ServerPresetType.SD15_REDMOND &&
+                    !prompt.lowercase().contains("<lora:pixelartredmond")
+                ) {
+                    val weightStr = String.format(java.util.Locale.US, "%.2f", params.loraWeight)
+                    "$prompt <lora:PixelArtRedmond15V-PixelArt-PIXARFK:$weightStr>"
+                } else {
+                    prompt
+                }
+                put("prompt", sdPrompt)
+                val neg = params.negativePrompt.trim().ifBlank {
+                    if (server.presetEnum == ServerPresetType.SD15_REDMOND) {
+                        "blurry, smooth gradients, 3d render, photo, watermark, text"
+                    } else ""
+                }
+                if (neg.isNotBlank()) put("negative_prompt", neg)
                 put("width", params.size)
                 put("height", params.size)
                 put("steps", params.steps)
                 put("cfg_scale", params.guidanceScale.toDouble())
+                put("sampler_name", params.samplerName)
                 put("batch_size", batchCount)
                 put("seed", params.seed ?: -1L)
                 if (refB64 != null) {

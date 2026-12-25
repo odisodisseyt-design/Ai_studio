@@ -13,6 +13,7 @@ import com.example.data.local.SpriteEntity
 import com.example.data.local.UserPreferences
 import com.example.data.network.LocalPixelClient
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 
 class SpriteChatRepository(
     private val serverDao: ServerDao,
@@ -39,8 +40,25 @@ class SpriteChatRepository(
         spriteDao.observeSpritesBySession(sessionId)
 
     suspend fun ensureInitialized() {
-        if (serverDao.count() == 0) {
+        serverDao.deleteLegacyLiliPixel()
+        val wasEmpty = serverDao.count() == 0
+        if (wasEmpty) {
             serverDao.insertAll(SpriteChatDatabase.defaultServerProfiles())
+            preferences.setSd15RedmondSeeded(true)
+            preferences.setNgenSpriteSeeded(true)
+        } else {
+            if (!preferences.sd15RedmondSeeded.first() &&
+                serverDao.countByPreset(ServerPresetType.SD15_REDMOND.name) == 0
+            ) {
+                serverDao.insert(SpriteChatDatabase.sd15RedmondProfile())
+                preferences.setSd15RedmondSeeded(true)
+            }
+            if (!preferences.ngenSpriteSeeded.first() &&
+                serverDao.countByPreset(ServerPresetType.NGENSPRITE.name) == 0
+            ) {
+                serverDao.insert(SpriteChatDatabase.ngenSpriteProfile())
+                preferences.setNgenSpriteSeeded(true)
+            }
         }
         if (chatDao.sessionCount() == 0) {
             val sessionId = chatDao.insertSession(
@@ -213,7 +231,7 @@ class SpriteChatRepository(
                 seed = params.seed,
                 batchSize = batchCount,
                 transparentBg = params.transparentBg,
-                realismMode = params.realismMode,
+                realismMode = false,
                 engine = params.engine,
                 referencePath = referencePath,
             )
@@ -241,7 +259,7 @@ class SpriteChatRepository(
                         seed = response.images.firstOrNull()?.seed ?: params.seed,
                         batchSize = response.images.size,
                         transparentBg = params.transparentBg,
-                        realismMode = params.realismMode,
+                        realismMode = false,
                         engine = params.engine,
                         generationTimeMs = response.durationMs,
                     )
@@ -284,7 +302,7 @@ class SpriteChatRepository(
                         seed = params.seed,
                         batchSize = batchCount,
                         transparentBg = params.transparentBg,
-                        realismMode = params.realismMode,
+                        realismMode = false,
                         engine = params.engine,
                     )
                 )

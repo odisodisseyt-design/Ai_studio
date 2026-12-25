@@ -103,12 +103,12 @@ fun BridgeGuideSheet(
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     Text(
-                        text = "Python-мост для LiliPixel-V1-190M",
+                        text = "SD 1.5 + PixelArtRedmond (A1111 или FastAPI)",
                         style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.tertiary,
+                        color = com.example.ui.theme.StatusAmber,
                     )
                     Text(
-                        text = "Сохраните файл как lilipixel_server.py на ПК и запустите uvicorn. Затем укажите http://IP_ПК:8000 во вкладке «Серверы».",
+                        text = BridgeScripts.sd15WebUiTips,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -119,7 +119,7 @@ fun BridgeGuideSheet(
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Text(
-                            text = BridgeScripts.liliPixelFastApi,
+                            text = BridgeScripts.sd15RedmondFastApi,
                             fontFamily = JetBrainsMonoFontFamily,
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onBackground,
@@ -130,8 +130,8 @@ fun BridgeGuideSheet(
                     }
                     Button(
                         onClick = {
-                            clipboard.setText(AnnotatedString(BridgeScripts.liliPixelFastApi))
-                            onCopied("Python-скрипт скопирован")
+                            clipboard.setText(AnnotatedString(BridgeScripts.sd15RedmondFastApi))
+                            onCopied("Скрипт sd15_redmond_server.py скопирован")
                         },
                         modifier = Modifier
                             .fillMaxWidth()
@@ -139,7 +139,7 @@ fun BridgeGuideSheet(
                     ) {
                         Icon(Icons.Rounded.ContentCopy, null, Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
-                        Text("Скопировать lilipixel_server.py")
+                        Text("Скопировать sd15_redmond_server.py")
                     }
                 }
             }

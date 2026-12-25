@@ -1,6 +1,6 @@
 {
   "name": "SpriteChat",
-  "description": "Локальный чат-пульт для генерации пиксель-арта через NgenSprite и LiliPixel-V1-190M на вашем ПК",
+  "description": "Локальный чат-пульт для генерации пиксель-арта через NgenSprite и SD 1.5 + PixelArtRedmond на вашем ПК",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }
