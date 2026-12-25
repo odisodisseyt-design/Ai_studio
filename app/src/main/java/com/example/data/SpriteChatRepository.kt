@@ -1,0 +1,224 @@
+package com.example.data
+
+import android.content.Intent
+import android.net.Uri
+import com.example.data.local.ChatDao
+import com.example.data.local.ChatMessageEntity
+import com.example.data.local.ChatSessionEntity
+import com.example.data.local.ServerDao
+import com.example.data.local.ServerProfileEntity
+import com.example.data.local.SpriteChatDatabase
+import com.example.data.local.SpriteDao
+import com.example.data.local.SpriteEntity
+import com.example.data.local.UserPreferences
+import com.example.data.network.LocalPixelClient
+import kotlinx.coroutines.flow.Flow
+
+class SpriteChatRepository(
+    private val serverDao: ServerDao,
+    private val chatDao: ChatDao,
+    private val spriteDao: SpriteDao,
+    private val preferences: UserPreferences,
+    private val client: LocalPixelClient,
+    private val storage: SpriteStorage,
+) {
+    val servers: Flow<List<ServerProfileEntity>> = serverDao.observeServers()
+    val sessions: Flow<List<ChatSessionEntity>> = chatDao.observeSessions()
+    val allSprites: Flow<List<SpriteEntity>> = spriteDao.observeAllSprites()
+
+    val darkTheme: Flow<Boolean> = preferences.darkTheme
+    val activeServerId: Flow<Long?> = preferences.activeServerId
+    val activeSessionId: Flow<Long?> = preferences.activeSessionId
+
+    fun observeMessages(sessionId: Long): Flow<List<ChatMessageEntity>> =
+        chatDao.observeMessages(sessionId)
+
+    fun observeSpritesBySession(sessionId: Long): Flow<List<SpriteEntity>> =
+        spriteDao.observeSpritesBySession(sessionId)
+
+    suspend fun ensureInitialized() {
+        if (serverDao.count() == 0) {
+            serverDao.insertAll(SpriteChatDatabase.defaultServerProfiles())
+        }
+        if (chatDao.sessionCount() == 0) {
+            val sessionId = chatDao.insertSession(
+                ChatSessionEntity(title = "Новый чат")
+            )
+            preferences.setActiveSessionId(sessionId)
+        }
+    }
+
+    suspend fun setDarkTheme(enabled: Boolean) = preferences.setDarkTheme(enabled)
+
+    suspend fun setActiveServerId(id: Long) = preferences.setActiveServerId(id)
+
+    suspend fun setActiveSessionId(id: Long) = preferences.setActiveSessionId(id)
+
+    suspend fun createSession(title: String = "Новый чат", serverId: Long? = null): Long {
+        val id = chatDao.insertSession(
+            ChatSessionEntity(title = title, serverId = serverId)
+        )
+        preferences.setActiveSessionId(id)
+        return id
+    }
+
+    suspend fun renameSession(id: Long, title: String) {
+        val clean = title.trim().ifEmpty { "Чат" }
+        chatDao.renameSession(id, clean)
+    }
+
+    suspend fun deleteSession(id: Long) {
+        val paths = spriteDao.getFilePathsForSession(id)
+        paths.forEach { storage.deleteFileQuietly(it) }
+        chatDao.deleteSessionById(id)
+    }
+
+    suspend fun saveServer(server: ServerProfileEntity): Long {
+        return if (server.id == 0L) {
+            serverDao.insert(server)
+        } else {
+            serverDao.update(server)
+            server.id
+        }
+    }
+
+    suspend fun deleteServer(server: ServerProfileEntity) = serverDao.delete(server)
+
+    suspend fun pingServer(server: ServerProfileEntity): ServerConnectionStatus =
+        client.ping(server)
+
+    fun cancelGeneration() = client.cancelCurrent()
+
+    suspend fun saveReferenceImage(uri: Uri): Pair<String, ByteArray>? =
+        storage.saveReferenceUri(uri)
+
+    suspend fun sendPromptAndGenerate(
+        sessionId: Long,
+        server: ServerProfileEntity,
+        rawPrompt: String,
+        params: GenerationParams,
+        referencePath: String?,
+        referenceBytes: ByteArray?,
+    ): Result<Int> {
+        val cleanPrompt = rawPrompt.trim()
+        val effectivePrompt = params.buildEffectivePrompt(cleanPrompt, server.presetEnum)
+
+        // Auto-title fresh chat on first user message
+        val session = chatDao.getSessionById(sessionId)
+        if (session != null && session.title == "Новый чат") {
+            val shortTitle = cleanPrompt.take(36).let { if (cleanPrompt.length > 36) "$it…" else it }
+            chatDao.renameSession(sessionId, shortTitle)
+        } else {
+            chatDao.touchSession(sessionId)
+        }
+
+        chatDao.insertMessage(
+            ChatMessageEntity(
+                sessionId = sessionId,
+                role = MessageRole.USER.name,
+                text = cleanPrompt,
+                effectivePrompt = effectivePrompt,
+                serverName = server.name,
+                presetType = server.presetType,
+                width = params.size,
+                height = params.size,
+                steps = params.steps,
+                guidanceScale = params.guidanceScale,
+                seed = params.seed,
+                batchSize = params.batchSize,
+                transparentBg = params.transparentBg,
+                realismMode = params.realismMode,
+                engine = params.engine,
+                referencePath = referencePath,
+            )
+        )
+
+        val result = client.generate(server, cleanPrompt, params, referenceBytes)
+        return result.fold(
+            onSuccess = { response ->
+                val messageId = chatDao.insertMessage(
+                    ChatMessageEntity(
+                        sessionId = sessionId,
+                        role = MessageRole.MODEL.name,
+                        text = if (response.images.size == 1) {
+                            "Готово! Спрайт сгенерирован через ${server.name}."
+                        } else {
+                            "Готово! Сгенерировано вариантов: ${response.images.size} (${server.name})."
+                        },
+                        effectivePrompt = response.effectivePrompt,
+                        serverName = server.name,
+                        presetType = server.presetType,
+                        width = params.size,
+                        height = params.size,
+                        steps = params.steps,
+                        guidanceScale = params.guidanceScale,
+                        seed = response.images.firstOrNull()?.seed ?: params.seed,
+                        batchSize = response.images.size,
+                        transparentBg = params.transparentBg,
+                        realismMode = params.realismMode,
+                        engine = params.engine,
+                        generationTimeMs = response.durationMs,
+                    )
+                )
+
+                val savedEntities = response.images.map { img ->
+                    val saved = storage.saveGeneratedBytes(img.bytes, params.size)
+                    SpriteEntity(
+                        messageId = messageId,
+                        sessionId = sessionId,
+                        filePath = saved.filePath,
+                        prompt = cleanPrompt,
+                        modelName = server.name,
+                        presetType = server.presetType,
+                        width = saved.width,
+                        height = saved.height,
+                        seed = img.seed,
+                        steps = params.steps,
+                        guidanceScale = params.guidanceScale,
+                        hasAlpha = saved.hasAlpha,
+                    )
+                }
+                spriteDao.insertAll(savedEntities)
+                chatDao.touchSession(sessionId)
+                Result.success(savedEntities.size)
+            },
+            onFailure = { error ->
+                chatDao.insertMessage(
+                    ChatMessageEntity(
+                        sessionId = sessionId,
+                        role = MessageRole.ERROR.name,
+                        text = error.message ?: "Ошибка подключения к локальному серверу",
+                        effectivePrompt = effectivePrompt,
+                        serverName = server.name,
+                        presetType = server.presetType,
+                        width = params.size,
+                        height = params.size,
+                        steps = params.steps,
+                        guidanceScale = params.guidanceScale,
+                        seed = params.seed,
+                        batchSize = params.batchSize,
+                        transparentBg = params.transparentBg,
+                        realismMode = params.realismMode,
+                        engine = params.engine,
+                    )
+                )
+                chatDao.touchSession(sessionId)
+                Result.failure(error)
+            },
+        )
+    }
+
+    suspend fun deleteSprite(sprite: SpriteEntity) {
+        storage.deleteFileQuietly(sprite.filePath)
+        spriteDao.deleteById(sprite.id)
+    }
+
+    suspend fun exportSpriteToGallery(sprite: SpriteEntity, upscaleFactor: Int): Result<String> =
+        storage.exportToGallery(sprite.filePath, upscaleFactor, sprite.prompt)
+
+    suspend fun createShareIntent(sprite: SpriteEntity, upscaleFactor: Int): Result<Intent> =
+        storage.createShareIntent(sprite.filePath, upscaleFactor, sprite.prompt)
+
+    suspend fun extractPalette(filePath: String): List<Int> =
+        storage.extractPalette(filePath)
+}

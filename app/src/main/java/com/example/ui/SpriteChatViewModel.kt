@@ -1,0 +1,525 @@
+package com.example.ui
+
+import android.content.Intent
+import android.net.Uri
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
+import com.example.data.AppTab
+import com.example.data.ConnectionState
+import com.example.data.GenerationParams
+import com.example.data.PreviewBgMode
+import com.example.data.PromptSuggestion
+import com.example.data.ServerConnectionStatus
+import com.example.data.ServerPresetType
+import com.example.data.SpriteChatRepository
+import com.example.data.local.ChatMessageEntity
+import com.example.data.local.ChatSessionEntity
+import com.example.data.local.ServerProfileEntity
+import com.example.data.local.SpriteEntity
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+sealed class UiEvent {
+    data class Snackbar(val message: String) : UiEvent()
+    data class Share(val intent: Intent) : UiEvent()
+}
+
+data class SpriteChatUiState(
+    val activeTab: AppTab = AppTab.CHAT,
+    val darkTheme: Boolean = true,
+    val servers: List<ServerProfileEntity> = emptyList(),
+    val activeServerId: Long? = null,
+    val serverStatuses: Map<Long, ServerConnectionStatus> = emptyMap(),
+    val sessions: List<ChatSessionEntity> = emptyList(),
+    val activeSessionId: Long? = null,
+    val messages: List<ChatMessageEntity> = emptyList(),
+    val sessionSpritesByMessage: Map<Long, List<SpriteEntity>> = emptyMap(),
+    val allSprites: List<SpriteEntity> = emptyList(),
+    val promptText: String = "",
+    val params: GenerationParams = GenerationParams(),
+    val paramsExpanded: Boolean = false,
+    val isGenerating: Boolean = false,
+    val referencePath: String? = null,
+    val referenceBytes: ByteArray? = null,
+    val previewBgMode: PreviewBgMode = PreviewBgMode.CHECKER,
+    val inspectedSprite: SpriteEntity? = null,
+    val inspectedPalette: List<Int> = emptyList(),
+    val galleryFilterPreset: ServerPresetType? = null,
+    val galleryFilterSize: Int? = null,
+) {
+    val activeServer: ServerProfileEntity?
+        get() = servers.find { it.id == activeServerId } ?: servers.firstOrNull()
+
+    val activeServerStatus: ServerConnectionStatus
+        get() = activeServer?.let { serverStatuses[it.id] } ?: ServerConnectionStatus()
+
+    val activeSession: ChatSessionEntity?
+        get() = sessions.find { it.id == activeSessionId } ?: sessions.firstOrNull()
+
+    val filteredGallerySprites: List<SpriteEntity>
+        get() = allSprites.filter { sprite ->
+            val matchPreset = galleryFilterPreset == null || sprite.presetType == galleryFilterPreset.name
+            val matchSize = galleryFilterSize == null || sprite.width == galleryFilterSize
+            matchPreset && matchSize
+        }
+}
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class SpriteChatViewModel(
+    private val repository: SpriteChatRepository,
+) : ViewModel() {
+
+    private val _events = MutableSharedFlow<UiEvent>()
+    val events = _events.asSharedFlow()
+
+    private val _activeTab = MutableStateFlow(AppTab.CHAT)
+    private val _serverStatuses = MutableStateFlow<Map<Long, ServerConnectionStatus>>(emptyMap())
+    private val _promptText = MutableStateFlow("")
+    private val _params = MutableStateFlow(GenerationParams())
+    private val _paramsExpanded = MutableStateFlow(false)
+    private val _isGenerating = MutableStateFlow(false)
+    private val _reference = MutableStateFlow<Pair<String, ByteArray>?>(null)
+    private val _previewBgMode = MutableStateFlow(PreviewBgMode.CHECKER)
+    private val _inspectedSprite = MutableStateFlow<SpriteEntity?>(null)
+    private val _inspectedPalette = MutableStateFlow<List<Int>>(emptyList())
+    private val _galleryFilterPreset = MutableStateFlow<ServerPresetType?>(null)
+    private val _galleryFilterSize = MutableStateFlow<Int?>(null)
+
+    private val activeSessionIdFlow = combine(
+        repository.activeSessionId,
+        repository.sessions,
+    ) { savedId, sessions ->
+        sessions.find { it.id == savedId }?.id ?: sessions.firstOrNull()?.id
+    }
+
+    private val messagesFlow = activeSessionIdFlow.flatMapLatest { sid ->
+        if (sid != null) repository.observeMessages(sid) else flowOf(emptyList())
+    }
+
+    private val sessionSpritesFlow = activeSessionIdFlow.flatMapLatest { sid ->
+        if (sid != null) repository.observeSpritesBySession(sid) else flowOf(emptyList())
+    }
+
+    private val localUiPart1 = combine(
+        _activeTab,
+        _serverStatuses,
+        _promptText,
+        _params,
+        _paramsExpanded,
+    ) { tab, statuses, prompt, params, expanded ->
+        LocalPart1(tab, statuses, prompt, params, expanded)
+    }
+
+    private val localUiPart2 = combine(
+        _isGenerating,
+        _reference,
+        _previewBgMode,
+        _inspectedSprite,
+        _inspectedPalette,
+    ) { gen, ref, bg, sprite, palette ->
+        LocalPart2(gen, ref, bg, sprite, palette)
+    }
+
+    private val galleryFiltersFlow = combine(
+        _galleryFilterPreset,
+        _galleryFilterSize,
+    ) { preset, size -> preset to size }
+
+    private val dataPart = combine(
+        repository.darkTheme,
+        repository.servers,
+        repository.activeServerId,
+        repository.sessions,
+        activeSessionIdFlow,
+    ) { dark, servers, activeSrvId, sessions, activeSesId ->
+        DataPart(dark, servers, activeSrvId, sessions, activeSesId)
+    }
+
+    val uiState: StateFlow<SpriteChatUiState> = combine(
+        dataPart,
+        messagesFlow,
+        sessionSpritesFlow,
+        repository.allSprites,
+        combine(localUiPart1, localUiPart2, galleryFiltersFlow) { p1, p2, f -> Triple(p1, p2, f) },
+    ) { data, messages, sessionSprites, allSprites, uiTriple ->
+        val (p1, p2, filters) = uiTriple
+        SpriteChatUiState(
+            activeTab = p1.tab,
+            darkTheme = data.darkTheme,
+            servers = data.servers,
+            activeServerId = data.activeServerId ?: data.servers.firstOrNull()?.id,
+            serverStatuses = p1.statuses,
+            sessions = data.sessions,
+            activeSessionId = data.activeSessionId,
+            messages = messages,
+            sessionSpritesByMessage = sessionSprites.groupBy { it.messageId },
+            allSprites = allSprites,
+            promptText = p1.prompt,
+            params = p1.params,
+            paramsExpanded = p1.expanded,
+            isGenerating = p2.isGenerating,
+            referencePath = p2.reference?.first,
+            referenceBytes = p2.reference?.second,
+            previewBgMode = p2.previewBgMode,
+            inspectedSprite = p2.inspectedSprite,
+            inspectedPalette = p2.inspectedPalette,
+            galleryFilterPreset = filters.first,
+            galleryFilterSize = filters.second,
+        )
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = SpriteChatUiState(),
+    )
+
+    init {
+        viewModelScope.launch {
+            repository.ensureInitialized()
+        }
+    }
+
+    fun selectTab(tab: AppTab) {
+        _activeTab.value = tab
+    }
+
+    fun toggleTheme() {
+        viewModelScope.launch {
+            repository.setDarkTheme(!uiState.value.darkTheme)
+        }
+    }
+
+    fun updatePrompt(text: String) {
+        _promptText.value = text
+    }
+
+    fun applySuggestion(suggestion: PromptSuggestion) {
+        _promptText.value = suggestion.prompt
+        _params.update {
+            it.copy(
+                size = suggestion.size,
+                steps = if (suggestion.size >= 64) 50 else 30,
+                transparentBg = suggestion.transparent,
+                realismMode = suggestion.realism,
+            )
+        }
+    }
+
+    fun toggleParamsExpanded() {
+        _paramsExpanded.update { !it }
+    }
+
+    fun updateParams(transform: (GenerationParams) -> GenerationParams) {
+        _params.update(transform)
+    }
+
+    fun cyclePreviewBg() {
+        _previewBgMode.update { cur ->
+            val values = PreviewBgMode.entries
+            values[(cur.ordinal + 1) % values.size]
+        }
+    }
+
+    fun setPreviewBg(mode: PreviewBgMode) {
+        _previewBgMode.value = mode
+    }
+
+    fun selectServer(serverId: Long) {
+        viewModelScope.launch {
+            repository.setActiveServerId(serverId)
+            val srv = uiState.value.servers.find { it.id == serverId }
+            if (srv != null) {
+                _params.update { p ->
+                    val nextSize = if (srv.presetEnum == ServerPresetType.LILIPIXEL && p.size > 64) 32 else p.size
+                    p.copy(size = nextSize, engine = srv.engine)
+                }
+            }
+        }
+    }
+
+    fun attachReference(uri: Uri) {
+        viewModelScope.launch {
+            val saved = repository.saveReferenceImage(uri)
+            if (saved != null) {
+                _reference.value = saved
+                _events.emit(UiEvent.Snackbar("Референс прикреплён"))
+            } else {
+                _events.emit(UiEvent.Snackbar("Не удалось прочитать изображение"))
+            }
+        }
+    }
+
+    fun clearReference() {
+        _reference.value = null
+    }
+
+    fun sendPrompt(overridePrompt: String? = null, overrideSeed: Long? = null, useOverrideSeed: Boolean = false) {
+        val state = uiState.value
+        val prompt = (overridePrompt ?: state.promptText).trim()
+        if (prompt.isEmpty() || state.isGenerating) return
+        val server = state.activeServer ?: run {
+            viewModelScope.launch { _events.emit(UiEvent.Snackbar("Сначала добавьте сервер ПК")) }
+            _activeTab.value = AppTab.SERVERS
+            return
+        }
+
+        val sessionId = state.activeSessionId
+        val sendParams = if (useOverrideSeed) {
+            state.params.copy(seed = overrideSeed)
+        } else {
+            state.params
+        }
+        val ref = _reference.value
+
+        if (overridePrompt == null) {
+            _promptText.value = ""
+        }
+        _paramsExpanded.value = false
+        _isGenerating.value = true
+
+        viewModelScope.launch {
+            val targetSession = sessionId ?: repository.createSession(serverId = server.id)
+            val res = repository.sendPromptAndGenerate(
+                sessionId = targetSession,
+                server = server,
+                rawPrompt = prompt,
+                params = sendParams,
+                referencePath = ref?.first,
+                referenceBytes = ref?.second,
+            )
+            _isGenerating.value = false
+            res.onSuccess {
+                _serverStatuses.update { map ->
+                    map + (server.id to ServerConnectionStatus(
+                        state = ConnectionState.ONLINE,
+                        message = "Генерация успешна",
+                        checkedAt = System.currentTimeMillis(),
+                    ))
+                }
+            }.onFailure { err ->
+                if (err.message?.contains("остановлена") != true) {
+                    _serverStatuses.update { map ->
+                        map + (server.id to ServerConnectionStatus(
+                            state = ConnectionState.OFFLINE,
+                            message = err.message,
+                            checkedAt = System.currentTimeMillis(),
+                        ))
+                    }
+                }
+            }
+        }
+    }
+
+    fun retryMessage(message: ChatMessageEntity) {
+        val prompt = message.effectivePrompt.ifBlank { message.text }
+        _params.update {
+            it.copy(
+                size = message.width,
+                steps = message.steps,
+                guidanceScale = message.guidanceScale,
+                seed = message.seed,
+                batchSize = message.batchSize,
+                transparentBg = message.transparentBg,
+                realismMode = message.realismMode,
+                engine = message.engine,
+            )
+        }
+        sendPrompt(overridePrompt = prompt, overrideSeed = message.seed, useOverrideSeed = true)
+    }
+
+    fun generateVariation(sprite: SpriteEntity) {
+        val nextSeed = (sprite.seed ?: (System.currentTimeMillis() % 100000)) + 1L
+        _params.update {
+            it.copy(
+                size = if (sprite.width in listOf(16, 32, 64, 128)) sprite.width else it.size,
+                steps = sprite.steps,
+                guidanceScale = sprite.guidanceScale,
+                seed = nextSeed,
+            )
+        }
+        _activeTab.value = AppTab.CHAT
+        sendPrompt(overridePrompt = sprite.prompt, overrideSeed = nextSeed, useOverrideSeed = true)
+    }
+
+    fun cancelGeneration() {
+        repository.cancelGeneration()
+        _isGenerating.value = false
+    }
+
+    fun createNewChat() {
+        viewModelScope.launch {
+            repository.createSession(serverId = uiState.value.activeServerId)
+            _activeTab.value = AppTab.CHAT
+        }
+    }
+
+    fun selectSession(sessionId: Long) {
+        viewModelScope.launch {
+            repository.setActiveSessionId(sessionId)
+            _activeTab.value = AppTab.CHAT
+        }
+    }
+
+    fun renameSession(sessionId: Long, title: String) {
+        viewModelScope.launch {
+            repository.renameSession(sessionId, title)
+        }
+    }
+
+    fun deleteSession(sessionId: Long) {
+        viewModelScope.launch {
+            val wasActive = uiState.value.activeSessionId == sessionId
+            repository.deleteSession(sessionId)
+            if (wasActive && uiState.value.sessions.size <= 1) {
+                repository.createSession(serverId = uiState.value.activeServerId)
+            }
+        }
+    }
+
+    fun saveServer(server: ServerProfileEntity) {
+        viewModelScope.launch {
+            val id = repository.saveServer(server)
+            if (uiState.value.activeServerId == null) {
+                repository.setActiveServerId(id)
+            }
+            _events.emit(UiEvent.Snackbar("Сервер «${server.name}» сохранён"))
+        }
+    }
+
+    fun deleteServer(server: ServerProfileEntity) {
+        viewModelScope.launch {
+            repository.deleteServer(server)
+            _events.emit(UiEvent.Snackbar("Сервер удалён"))
+        }
+    }
+
+    fun pingServer(server: ServerProfileEntity) {
+        _serverStatuses.update {
+            it + (server.id to ServerConnectionStatus(state = ConnectionState.CHECKING))
+        }
+        viewModelScope.launch {
+            val status = repository.pingServer(server)
+            _serverStatuses.update { it + (server.id to status) }
+            val msg = if (status.state == ConnectionState.ONLINE) {
+                "${server.name}: в сети (${status.latencyMs ?: 0} мс)"
+            } else {
+                "${server.name}: нет связи"
+            }
+            _events.emit(UiEvent.Snackbar(msg))
+        }
+    }
+
+    fun openInspector(sprite: SpriteEntity) {
+        _inspectedSprite.value = sprite
+        _inspectedPalette.value = emptyList()
+        viewModelScope.launch {
+            _inspectedPalette.value = repository.extractPalette(sprite.filePath)
+        }
+    }
+
+    fun closeInspector() {
+        _inspectedSprite.value = null
+        _inspectedPalette.value = emptyList()
+    }
+
+    fun reusePromptInChat(sprite: SpriteEntity) {
+        _promptText.value = sprite.prompt
+        _params.update {
+            it.copy(
+                size = if (sprite.width in listOf(16, 32, 64, 128)) sprite.width else it.size,
+                steps = sprite.steps,
+                guidanceScale = sprite.guidanceScale,
+                seed = sprite.seed,
+            )
+        }
+        closeInspector()
+        _activeTab.value = AppTab.CHAT
+    }
+
+    fun exportSprite(sprite: SpriteEntity, upscaleFactor: Int) {
+        viewModelScope.launch {
+            repository.exportSpriteToGallery(sprite, upscaleFactor)
+                .onSuccess { fileName ->
+                    _events.emit(UiEvent.Snackbar("Сохранено в Pictures/SpriteChat ($fileName)"))
+                }
+                .onFailure { e ->
+                    _events.emit(UiEvent.Snackbar("Ошибка сохранения: ${e.message}"))
+                }
+        }
+    }
+
+    fun shareSprite(sprite: SpriteEntity, upscaleFactor: Int) {
+        viewModelScope.launch {
+            repository.createShareIntent(sprite, upscaleFactor)
+                .onSuccess { intent -> _events.emit(UiEvent.Share(intent)) }
+                .onFailure { e -> _events.emit(UiEvent.Snackbar("Ошибка: ${e.message}")) }
+        }
+    }
+
+    fun deleteSprite(sprite: SpriteEntity) {
+        viewModelScope.launch {
+            repository.deleteSprite(sprite)
+            if (_inspectedSprite.value?.id == sprite.id) {
+                closeInspector()
+            }
+            _events.emit(UiEvent.Snackbar("Спрайт удалён"))
+        }
+    }
+
+    fun setGalleryPresetFilter(preset: ServerPresetType?) {
+        _galleryFilterPreset.value = if (_galleryFilterPreset.value == preset) null else preset
+    }
+
+    fun setGallerySizeFilter(size: Int?) {
+        _galleryFilterSize.value = if (_galleryFilterSize.value == size) null else size
+    }
+
+    fun showToast(message: String) {
+        viewModelScope.launch { _events.emit(UiEvent.Snackbar(message)) }
+    }
+
+    private data class DataPart(
+        val darkTheme: Boolean,
+        val servers: List<ServerProfileEntity>,
+        val activeServerId: Long?,
+        val sessions: List<ChatSessionEntity>,
+        val activeSessionId: Long?,
+    )
+
+    private data class LocalPart1(
+        val tab: AppTab,
+        val statuses: Map<Long, ServerConnectionStatus>,
+        val prompt: String,
+        val params: GenerationParams,
+        val expanded: Boolean,
+    )
+
+    private data class LocalPart2(
+        val isGenerating: Boolean,
+        val reference: Pair<String, ByteArray>?,
+        val previewBgMode: PreviewBgMode,
+        val inspectedSprite: SpriteEntity?,
+        val inspectedPalette: List<Int>,
+    )
+
+    companion object {
+        fun factory(repository: SpriteChatRepository): ViewModelProvider.Factory =
+            object : ViewModelProvider.Factory {
+                @Suppress("UNCHECKED_CAST")
+                override fun <T : ViewModel> create(modelClass: Class<T>): T {
+                    return SpriteChatViewModel(repository) as T
+                }
+            }
+    }
+}

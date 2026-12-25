@@ -1,0 +1,503 @@
+package com.example.ui.components
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AddPhotoAlternate
+import androidx.compose.material.icons.rounded.ArrowUpward
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
+import com.example.R
+import com.example.data.GenerationParams
+import com.example.data.NgenEngine
+import com.example.data.ServerPresetType
+import com.example.data.local.ServerProfileEntity
+import java.io.File
+import java.util.Locale
+
+@Composable
+fun PromptComposer(
+    promptText: String,
+    params: GenerationParams,
+    paramsExpanded: Boolean,
+    isGenerating: Boolean,
+    activeServer: ServerProfileEntity?,
+    referencePath: String?,
+    onPromptChange: (String) -> Unit,
+    onToggleParams: () -> Unit,
+    onParamsChange: ((GenerationParams) -> GenerationParams) -> Unit,
+    onPickReference: () -> Unit,
+    onClearReference: () -> Unit,
+    onSend: () -> Unit,
+    onCancel: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val preset = activeServer?.presetEnum ?: ServerPresetType.CUSTOM
+    val sizes = if (preset == ServerPresetType.LILIPIXEL) listOf(16, 32, 64) else listOf(16, 32, 64, 128)
+
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        color = MaterialTheme.colorScheme.surface,
+        tonalElevation = 3.dp,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            // Compact quick-parameter strip
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (paramsExpanded) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+                    modifier = Modifier
+                        .height(48.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable { onToggleParams() }
+                        .testTag("params_toggle_chip"),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Tune,
+                            contentDescription = stringResource(R.string.cd_params_toggle),
+                            modifier = Modifier.size(16.dp),
+                            tint = if (paramsExpanded) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Text(
+                            text = "${params.size}×${params.size}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (paramsExpanded) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
+                }
+
+                // Quick size switcher pills
+                sizes.forEach { sz ->
+                    val selected = params.size == sz
+                    FilterChip(
+                        selected = selected,
+                        onClick = {
+                            onParamsChange { cur ->
+                                cur.copy(
+                                    size = sz,
+                                    steps = if (preset == ServerPresetType.LILIPIXEL) {
+                                        if (sz == 64) 50 else 30
+                                    } else cur.steps,
+                                )
+                            }
+                        },
+                        label = {
+                            Text(
+                                text = "${sz}px",
+                                style = MaterialTheme.typography.labelMedium,
+                            )
+                        },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                            selectedLabelColor = MaterialTheme.colorScheme.primary,
+                        ),
+                        modifier = Modifier.testTag("size_chip_$sz"),
+                    )
+                }
+
+                FilterChip(
+                    selected = false,
+                    onClick = onToggleParams,
+                    label = {
+                        Text(
+                            text = "${params.steps} ш. • CFG ${String.format(Locale.US, "%.1f", params.guidanceScale)}",
+                            style = MaterialTheme.typography.labelMedium,
+                        )
+                    },
+                )
+
+                if (preset == ServerPresetType.LILIPIXEL && params.size <= 32) {
+                    FilterChip(
+                        selected = params.transparentBg,
+                        onClick = { onParamsChange { it.copy(transparentBg = !it.transparentBg) } },
+                        label = {
+                            Text(
+                                text = "RGBA фон",
+                                style = MaterialTheme.typography.labelMedium,
+                            )
+                        },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                            selectedLabelColor = MaterialTheme.colorScheme.secondary,
+                        ),
+                    )
+                }
+
+                if (preset == ServerPresetType.LILIPIXEL && params.size == 64) {
+                    FilterChip(
+                        selected = params.realismMode,
+                        onClick = { onParamsChange { it.copy(realismMode = !it.realismMode) } },
+                        label = {
+                            Text(
+                                text = "Реализм",
+                                style = MaterialTheme.typography.labelMedium,
+                            )
+                        },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                            selectedLabelColor = MaterialTheme.colorScheme.tertiary,
+                        ),
+                    )
+                }
+            }
+
+            // Expandable full generation controls
+            AnimatedVisibility(
+                visible = paramsExpanded,
+                enter = expandVertically() + fadeIn(),
+                exit = shrinkVertically() + fadeOut(),
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "Шаги: ${params.steps}",
+                                style = MaterialTheme.typography.titleSmall,
+                            )
+                            Text(
+                                text = if (preset == ServerPresetType.LILIPIXEL) {
+                                    "рек: 30 (16/32) • 50 (64)"
+                                } else "10–60 шагов",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Slider(
+                            value = params.steps.toFloat(),
+                            onValueChange = { onParamsChange { p -> p.copy(steps = it.toInt()) } },
+                            valueRange = 8f..60f,
+                            steps = 51,
+                            modifier = Modifier.testTag("steps_slider"),
+                        )
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "Guidance / CFG: ${String.format(Locale.US, "%.1f", params.guidanceScale)}",
+                                style = MaterialTheme.typography.titleSmall,
+                            )
+                            Text(
+                                text = "рек: 3.0–3.5",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Slider(
+                            value = params.guidanceScale,
+                            onValueChange = {
+                                val rounded = (it * 10).toInt() / 10f
+                                onParamsChange { p -> p.copy(guidanceScale = rounded) }
+                            },
+                            valueRange = 1f..12f,
+                            modifier = Modifier.testTag("cfg_slider"),
+                        )
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            OutlinedTextField(
+                                value = params.seed?.toString().orEmpty(),
+                                onValueChange = { raw ->
+                                    val digits = raw.filter { it.isDigit() }.take(12)
+                                    onParamsChange { it.copy(seed = digits.toLongOrNull()) }
+                                },
+                                label = { Text("Seed (пусто = авто)") },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("seed_input"),
+                                textStyle = MaterialTheme.typography.labelMedium,
+                            )
+
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text(
+                                    text = "Варианты",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    listOf(1, 2, 4).forEach { count ->
+                                        FilterChip(
+                                            selected = params.batchSize == count,
+                                            onClick = { onParamsChange { it.copy(batchSize = count) } },
+                                            label = { Text("$count", style = MaterialTheme.typography.labelMedium) },
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        if (preset == ServerPresetType.NGENSPRITE) {
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text(
+                                    text = "Движок NgenSprite",
+                                    style = MaterialTheme.typography.titleSmall,
+                                )
+                                Row(
+                                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    NgenEngine.entries.forEach { eng ->
+                                        FilterChip(
+                                            selected = params.engine == eng.id,
+                                            onClick = { onParamsChange { it.copy(engine = eng.id) } },
+                                            label = { Text(eng.label, style = MaterialTheme.typography.labelMedium) },
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        if (preset == ServerPresetType.LILIPIXEL) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = if (params.size <= 32) {
+                                            "Авто-суффикс: transparent background"
+                                        } else {
+                                            "Режим реализма (64×64): realistic photo,"
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                    )
+                                    Text(
+                                        text = "Совет из карточки модели Pinkstack/LiliPixel-V1-190M",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                Switch(
+                                    checked = if (params.size <= 32) params.transparentBg else params.realismMode,
+                                    onCheckedChange = { checked ->
+                                        onParamsChange {
+                                            if (it.size <= 32) it.copy(transparentBg = checked)
+                                            else it.copy(realismMode = checked)
+                                        }
+                                    },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Reference image preview pill
+            if (referencePath != null) {
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                        .padding(start = 6.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    AsyncImage(
+                        model = File(referencePath),
+                        contentDescription = stringResource(R.string.cd_attach_reference),
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(RoundedCornerShape(8.dp)),
+                        contentScale = ContentScale.Crop,
+                    )
+                    Text(
+                        text = "Референс img2img",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    IconButton(onClick = onClearReference) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = stringResource(R.string.cd_remove_reference),
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
+            }
+
+            // Prompt input row
+            Surface(
+                shape = RoundedCornerShape(24.dp),
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 4.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+                    verticalAlignment = Alignment.Bottom,
+                ) {
+                    IconButton(
+                        onClick = onPickReference,
+                        modifier = Modifier.testTag("attach_reference_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.AddPhotoAlternate,
+                            contentDescription = stringResource(R.string.cd_attach_reference),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(vertical = 12.dp, horizontal = 4.dp),
+                        contentAlignment = Alignment.CenterStart,
+                    ) {
+                        if (promptText.isEmpty()) {
+                            Text(
+                                text = "Опишите спрайт (напр. cute pixel knight)...",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        BasicTextField(
+                            value = promptText,
+                            onValueChange = onPromptChange,
+                            textStyle = MaterialTheme.typography.bodyLarge.copy(
+                                color = MaterialTheme.colorScheme.onSurface,
+                            ),
+                            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                            maxLines = 5,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("prompt_input"),
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.width(6.dp))
+
+                    val canSend = promptText.isNotBlank()
+                    if (isGenerating) {
+                        IconButton(
+                            onClick = onCancel,
+                            modifier = Modifier
+                                .padding(bottom = 2.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.errorContainer)
+                                .testTag("cancel_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Stop,
+                                contentDescription = stringResource(R.string.cd_cancel_generation),
+                                tint = MaterialTheme.colorScheme.error,
+                            )
+                        }
+                    } else {
+                        IconButton(
+                            onClick = onSend,
+                            enabled = canSend,
+                            modifier = Modifier
+                                .padding(bottom = 2.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    if (canSend) MaterialTheme.colorScheme.primary
+                                    else MaterialTheme.colorScheme.surfaceContainerHigh
+                                )
+                                .testTag("send_button"),
+                        ) {
+                            Icon(
+                                imageVector = if (canSend) Icons.Rounded.ArrowUpward else Icons.Rounded.AutoAwesome,
+                                contentDescription = stringResource(R.string.cd_send_prompt),
+                                tint = if (canSend) MaterialTheme.colorScheme.onPrimary
+                                else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                                modifier = Modifier.size(22.dp),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
