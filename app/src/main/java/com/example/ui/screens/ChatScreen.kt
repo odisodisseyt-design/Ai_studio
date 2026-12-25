@@ -86,8 +86,10 @@ import com.example.data.local.ChatMessageEntity
 import com.example.data.local.ServerProfileEntity
 import com.example.data.local.SpriteEntity
 import com.example.ui.SpriteChatUiState
+import com.example.ui.components.CompactUpdateBanner
 import com.example.ui.components.PixelArtView
 import com.example.ui.components.PromptComposer
+import com.example.data.update.UpdateState
 import com.example.ui.theme.SilkscreenFontFamily
 import com.example.ui.theme.StatusAmber
 import java.io.File
@@ -115,6 +117,8 @@ fun ChatScreen(
     onVariation: (SpriteEntity) -> Unit,
     onExportSprite: (SpriteEntity) -> Unit,
     onShareSprite: (SpriteEntity) -> Unit,
+    onUpdateAction: () -> Unit,
+    onDismissUpdateBanner: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val listState = rememberLazyListState()
@@ -290,6 +294,18 @@ fun ChatScreen(
                     }
                 }
             }
+        }
+
+        if (!state.updateBannerDismissed &&
+            (state.updateState is UpdateState.UpdateAvailable ||
+                state.updateState is UpdateState.ReadyToInstall ||
+                state.updateState is UpdateState.Downloading)
+        ) {
+            CompactUpdateBanner(
+                updateState = state.updateState,
+                onAction = onUpdateAction,
+                onDismiss = onDismissUpdateBanner,
+            )
         }
 
         // Chat Feed or Hero Welcome State

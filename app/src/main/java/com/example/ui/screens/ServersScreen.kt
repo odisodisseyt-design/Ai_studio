@@ -63,6 +63,7 @@ import com.example.data.ServerConnectionStatus
 import com.example.data.ServerPresetType
 import com.example.data.local.ServerProfileEntity
 import com.example.ui.SpriteChatUiState
+import com.example.ui.components.UpdateSettingsCard
 import com.example.ui.theme.StatusAmber
 
 @Composable
@@ -73,6 +74,12 @@ fun ServersScreen(
     onSaveServer: (ServerProfileEntity) -> Unit,
     onDeleteServer: (ServerProfileEntity) -> Unit,
     onOpenGuide: () -> Unit,
+    onToggleAutoUpdate: (Boolean) -> Unit,
+    onCheckUpdates: () -> Unit,
+    onDownloadUpdate: () -> Unit,
+    onInstallUpdate: () -> Unit,
+    onRequestInstallPermission: () -> Unit,
+    onOpenRepoUrl: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var editingServer by remember { mutableStateOf<ServerProfileEntity?>(null) }
@@ -124,7 +131,24 @@ fun ServersScreen(
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            item {
+            item(key = "update_card") {
+                UpdateSettingsCard(
+                    currentVersion = state.currentVersionName,
+                    currentVersionCode = state.currentVersionCode,
+                    updateState = state.updateState,
+                    autoUpdateEnabled = state.autoUpdateEnabled,
+                    lastCheckAt = state.lastUpdateCheckAt,
+                    canInstallPackages = state.canInstallPackages,
+                    onToggleAutoUpdate = onToggleAutoUpdate,
+                    onCheckNow = onCheckUpdates,
+                    onDownloadAndInstall = onDownloadUpdate,
+                    onInstallReady = onInstallUpdate,
+                    onRequestInstallPermission = onRequestInstallPermission,
+                    onOpenRepo = onOpenRepoUrl,
+                )
+            }
+
+            item(key = "bridge_guide_card") {
                 Surface(
                     shape = RoundedCornerShape(18.dp),
                     color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),

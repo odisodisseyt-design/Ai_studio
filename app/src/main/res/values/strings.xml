@@ -26,4 +26,5 @@
     <string name="cd_hero_banner">Иллюстрация пиксель-арт студии</string>
     <string name="cd_empty_gallery">Пустой сундук галереи спрайтов</string>
     <string name="cd_theme_toggle">Переключить тему</string>
+    <string name="cd_check_updates">Проверить обновление на GitHub</string>
 </resources>

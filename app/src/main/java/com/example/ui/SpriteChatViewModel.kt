@@ -17,6 +17,11 @@ import com.example.data.local.ChatMessageEntity
 import com.example.data.local.ChatSessionEntity
 import com.example.data.local.ServerProfileEntity
 import com.example.data.local.SpriteEntity
+import com.example.data.update.GitHubUpdater
+import com.example.data.update.InstallCallbackEvent
+import com.example.data.update.InstallEventBus
+import com.example.data.update.ReleaseInfo
+import com.example.data.update.UpdateState
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -25,15 +30,18 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.io.File
 
 sealed class UiEvent {
     data class Snackbar(val message: String) : UiEvent()
     data class Share(val intent: Intent) : UiEvent()
+    data class OpenIntent(val intent: Intent) : UiEvent()
 }
 
 data class SpriteChatUiState(
@@ -58,6 +66,13 @@ data class SpriteChatUiState(
     val inspectedPalette: List<Int> = emptyList(),
     val galleryFilterPreset: ServerPresetType? = null,
     val galleryFilterSize: Int? = null,
+    val updateState: UpdateState = UpdateState.Idle,
+    val autoUpdateEnabled: Boolean = true,
+    val lastUpdateCheckAt: Long = 0L,
+    val canInstallPackages: Boolean = false,
+    val updateBannerDismissed: Boolean = false,
+    val currentVersionName: String = "1.0",
+    val currentVersionCode: Int = 1,
 ) {
     val activeServer: ServerProfileEntity?
         get() = servers.find { it.id == activeServerId } ?: servers.firstOrNull()
@@ -79,6 +94,7 @@ data class SpriteChatUiState(
 @OptIn(ExperimentalCoroutinesApi::class)
 class SpriteChatViewModel(
     private val repository: SpriteChatRepository,
+    private val updater: GitHubUpdater,
 ) : ViewModel() {
 
     private val _events = MutableSharedFlow<UiEvent>()
@@ -96,6 +112,9 @@ class SpriteChatViewModel(
     private val _inspectedPalette = MutableStateFlow<List<Int>>(emptyList())
     private val _galleryFilterPreset = MutableStateFlow<ServerPresetType?>(null)
     private val _galleryFilterSize = MutableStateFlow<Int?>(null)
+    private val _updateState = MutableStateFlow<UpdateState>(UpdateState.Idle)
+    private val _canInstallPackages = MutableStateFlow(updater.canRequestPackageInstalls())
+    private val _updateBannerDismissed = MutableStateFlow(false)
 
     private val activeSessionIdFlow = combine(
         repository.activeSessionId,
@@ -147,14 +166,26 @@ class SpriteChatViewModel(
         DataPart(dark, servers, activeSrvId, sessions, activeSesId)
     }
 
+    private val updateUiFlow = combine(
+        _updateState,
+        repository.autoUpdateEnabled,
+        repository.lastUpdateCheckAt,
+        _canInstallPackages,
+        _updateBannerDismissed,
+    ) { state, autoEnabled, lastCheck, canInstall, dismissed ->
+        UpdatePart(state, autoEnabled, lastCheck, canInstall, dismissed)
+    }
+
     val uiState: StateFlow<SpriteChatUiState> = combine(
         dataPart,
         messagesFlow,
         sessionSpritesFlow,
         repository.allSprites,
-        combine(localUiPart1, localUiPart2, galleryFiltersFlow) { p1, p2, f -> Triple(p1, p2, f) },
-    ) { data, messages, sessionSprites, allSprites, uiTriple ->
-        val (p1, p2, filters) = uiTriple
+        combine(localUiPart1, localUiPart2, galleryFiltersFlow, updateUiFlow) { p1, p2, f, upd ->
+            Quad(p1, p2, f, upd)
+        },
+    ) { data, messages, sessionSprites, allSprites, quad ->
+        val (p1, p2, filters, upd) = quad
         SpriteChatUiState(
             activeTab = p1.tab,
             darkTheme = data.darkTheme,
@@ -177,16 +208,47 @@ class SpriteChatViewModel(
             inspectedPalette = p2.inspectedPalette,
             galleryFilterPreset = filters.first,
             galleryFilterSize = filters.second,
+            updateState = upd.state,
+            autoUpdateEnabled = upd.autoEnabled,
+            lastUpdateCheckAt = upd.lastCheck,
+            canInstallPackages = upd.canInstall,
+            updateBannerDismissed = upd.dismissed,
+            currentVersionName = updater.currentVersionName,
+            currentVersionCode = updater.currentVersionCode,
         )
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000),
-        initialValue = SpriteChatUiState(),
+        initialValue = SpriteChatUiState(
+            currentVersionName = updater.currentVersionName,
+            currentVersionCode = updater.currentVersionCode,
+        ),
     )
 
     init {
         viewModelScope.launch {
             repository.ensureInitialized()
+            val autoUpdate = repository.autoUpdateEnabled.first()
+            if (autoUpdate) {
+                checkForUpdates(silent = true, autoDownloadIfSilent = true)
+            }
+        }
+        viewModelScope.launch {
+            InstallEventBus.events.collect { event ->
+                when (event) {
+                    InstallCallbackEvent.Success -> {
+                        _updateState.value = UpdateState.UpToDate(updater.currentVersionName)
+                        _events.emit(UiEvent.Snackbar("Обновление установлено"))
+                    }
+                    InstallCallbackEvent.PendingUserConfirmation -> {
+                        _events.emit(UiEvent.Snackbar("Подтвердите установку в системном окне Android"))
+                    }
+                    is InstallCallbackEvent.Failed -> {
+                        _updateState.value = UpdateState.Error(event.message, silent = false)
+                        _events.emit(UiEvent.Snackbar(event.message))
+                    }
+                }
+            }
         }
     }
 
@@ -489,6 +551,156 @@ class SpriteChatViewModel(
         viewModelScope.launch { _events.emit(UiEvent.Snackbar(message)) }
     }
 
+    fun refreshInstallPermission() {
+        _canInstallPackages.value = updater.canRequestPackageInstalls()
+    }
+
+    fun toggleAutoUpdate(enabled: Boolean) {
+        viewModelScope.launch {
+            repository.setAutoUpdateEnabled(enabled)
+            _events.emit(
+                UiEvent.Snackbar(
+                    if (enabled) "Фоновые автообновления включены"
+                    else "Фоновые автообновления выключены"
+                )
+            )
+        }
+    }
+
+    fun dismissUpdateBanner() {
+        _updateBannerDismissed.value = true
+    }
+
+    fun checkForUpdates(silent: Boolean = false, autoDownloadIfSilent: Boolean = false) {
+        val current = _updateState.value
+        if (current is UpdateState.Checking || current is UpdateState.Downloading || current is UpdateState.Installing) {
+            return
+        }
+        _updateState.value = UpdateState.Checking(silent = silent)
+        viewModelScope.launch {
+            val res = updater.checkForUpdate()
+            repository.setLastUpdateCheckAt(System.currentTimeMillis())
+            res.onSuccess { release ->
+                when {
+                    release == null -> {
+                        _updateState.value = UpdateState.NoReleasesYet(updater.currentVersionName)
+                        if (!silent) {
+                            _events.emit(UiEvent.Snackbar("Релизы в ${GitHubUpdater.GITHUB_REPO} пока не опубликованы"))
+                        }
+                    }
+
+                    updater.isNewerVersion(release.versionName) -> {
+                        _updateBannerDismissed.value = false
+                        _updateState.value = UpdateState.UpdateAvailable(release)
+                        if (!silent) {
+                            _events.emit(UiEvent.Snackbar("Найдено обновление ${release.tagName}"))
+                        }
+                        if (autoDownloadIfSilent && !release.apkDownloadUrl.isNullOrBlank()) {
+                            downloadAndPrepareUpdate(release, autoInstall = true, silent = silent)
+                        }
+                    }
+
+                    else -> {
+                        _updateState.value = UpdateState.UpToDate(updater.currentVersionName)
+                        if (!silent) {
+                            _events.emit(UiEvent.Snackbar("У вас актуальная версия v${updater.currentVersionName}"))
+                        }
+                    }
+                }
+            }.onFailure { err ->
+                val msg = err.message ?: "Не удалось проверить обновления на GitHub"
+                _updateState.value = UpdateState.Error(msg, silent = silent)
+                if (!silent) {
+                    _events.emit(UiEvent.Snackbar(msg))
+                }
+            }
+        }
+    }
+
+    fun downloadAndPrepareUpdate(
+        release: ReleaseInfo? = null,
+        autoInstall: Boolean = true,
+        silent: Boolean = false,
+    ) {
+        val target = release ?: when (val s = _updateState.value) {
+            is UpdateState.UpdateAvailable -> s.release
+            else -> return
+        }
+        if (target.apkDownloadUrl.isNullOrBlank()) {
+            openRepoUrl(target.htmlUrl)
+            return
+        }
+
+        _updateState.value = UpdateState.Downloading(target, 0)
+        viewModelScope.launch {
+            val downloadRes = updater.downloadApk(target) { pct ->
+                _updateState.value = UpdateState.Downloading(target, pct)
+            }
+            downloadRes.onSuccess { file ->
+                _updateState.value = UpdateState.ReadyToInstall(target, file.absolutePath)
+                if (autoInstall && updater.canRequestPackageInstalls()) {
+                    installApkFile(target, file)
+                } else if (!silent) {
+                    _events.emit(UiEvent.Snackbar("Обновление ${target.tagName} скачано"))
+                }
+            }.onFailure { err ->
+                val msg = err.message ?: "Ошибка загрузки обновления"
+                _updateState.value = UpdateState.Error(msg, silent = silent)
+                if (!silent) {
+                    _events.emit(UiEvent.Snackbar(msg))
+                }
+            }
+        }
+    }
+
+    fun installReadyUpdate() {
+        val ready = _updateState.value as? UpdateState.ReadyToInstall ?: return
+        if (!updater.canRequestPackageInstalls()) {
+            requestInstallPermission()
+            return
+        }
+        installApkFile(ready.release, File(ready.apkFilePath))
+    }
+
+    private fun installApkFile(release: ReleaseInfo, file: File) {
+        _updateState.value = UpdateState.Installing(release)
+        viewModelScope.launch {
+            updater.installApk(file).onFailure { err ->
+                val msg = err.message ?: "Не удалось запустить установку"
+                _updateState.value = UpdateState.Error(msg, silent = false)
+                _events.emit(UiEvent.Snackbar(msg))
+            }
+        }
+    }
+
+    fun requestInstallPermission() {
+        viewModelScope.launch {
+            _events.emit(UiEvent.OpenIntent(updater.openInstallPermissionSettings()))
+        }
+    }
+
+    fun openRepoUrl(url: String) {
+        val intent = updater.openReleasePage(url) ?: return
+        viewModelScope.launch {
+            _events.emit(UiEvent.OpenIntent(intent))
+        }
+    }
+
+    private data class UpdatePart(
+        val state: UpdateState,
+        val autoEnabled: Boolean,
+        val lastCheck: Long,
+        val canInstall: Boolean,
+        val dismissed: Boolean,
+    )
+
+    private data class Quad<A, B, C, D>(
+        val first: A,
+        val second: B,
+        val third: C,
+        val fourth: D,
+    )
+
     private data class DataPart(
         val darkTheme: Boolean,
         val servers: List<ServerProfileEntity>,
@@ -514,11 +726,11 @@ class SpriteChatViewModel(
     )
 
     companion object {
-        fun factory(repository: SpriteChatRepository): ViewModelProvider.Factory =
+        fun factory(repository: SpriteChatRepository, updater: GitHubUpdater): ViewModelProvider.Factory =
             object : ViewModelProvider.Factory {
                 @Suppress("UNCHECKED_CAST")
                 override fun <T : ViewModel> create(modelClass: Class<T>): T {
-                    return SpriteChatViewModel(repository) as T
+                    return SpriteChatViewModel(repository, updater) as T
                 }
             }
     }

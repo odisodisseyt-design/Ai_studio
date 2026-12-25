@@ -40,14 +40,19 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.data.AppTab
+import com.example.data.update.UpdateState
 import com.example.ui.SpriteChatViewModel
 import com.example.ui.UiEvent
 import com.example.ui.components.BridgeGuideSheet
@@ -63,10 +68,10 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
 
-        val repository = (application as SpriteChatApp).container.repository
+        val container = (application as SpriteChatApp).container
         setContent {
             val viewModel: SpriteChatViewModel = viewModel(
-                factory = SpriteChatViewModel.factory(repository)
+                factory = SpriteChatViewModel.factory(container.repository, container.updater)
             )
             val state by viewModel.uiState.collectAsStateWithLifecycle()
 
@@ -94,6 +99,17 @@ private fun SpriteChatRoot(viewModel: SpriteChatViewModel) {
         }
     }
 
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                viewModel.refreshInstallPermission()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
     LaunchedEffect(Unit) {
         viewModel.events.collect { event ->
             when (event) {
@@ -104,6 +120,9 @@ private fun SpriteChatRoot(viewModel: SpriteChatViewModel) {
                             android.content.Intent.createChooser(event.intent, "Поделиться спрайтом")
                         )
                     }
+                }
+                is UiEvent.OpenIntent -> {
+                    runCatching { context.startActivity(event.intent) }
                 }
             }
         }
@@ -200,6 +219,14 @@ private fun SpriteChatRoot(viewModel: SpriteChatViewModel) {
                                 val factor = if (sprite.width <= 32) 8 else 4
                                 viewModel.shareSprite(sprite, factor)
                             },
+                            onUpdateAction = {
+                                when (state.updateState) {
+                                    is UpdateState.ReadyToInstall -> viewModel.installReadyUpdate()
+                                    is UpdateState.UpdateAvailable -> viewModel.downloadAndPrepareUpdate()
+                                    else -> viewModel.selectTab(AppTab.SERVERS)
+                                }
+                            },
+                            onDismissUpdateBanner = viewModel::dismissUpdateBanner,
                         )
 
                         AppTab.GALLERY -> GalleryScreen(
@@ -217,6 +244,12 @@ private fun SpriteChatRoot(viewModel: SpriteChatViewModel) {
                             onSaveServer = viewModel::saveServer,
                             onDeleteServer = viewModel::deleteServer,
                             onOpenGuide = { showGuideSheet = true },
+                            onToggleAutoUpdate = viewModel::toggleAutoUpdate,
+                            onCheckUpdates = { viewModel.checkForUpdates(silent = false, autoDownloadIfSilent = false) },
+                            onDownloadUpdate = { viewModel.downloadAndPrepareUpdate(autoInstall = true, silent = false) },
+                            onInstallUpdate = viewModel::installReadyUpdate,
+                            onRequestInstallPermission = viewModel::requestInstallPermission,
+                            onOpenRepoUrl = viewModel::openRepoUrl,
                         )
                     }
                 }

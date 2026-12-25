@@ -17,6 +17,8 @@ class UserPreferences(private val context: Context) {
         val DARK_THEME = booleanPreferencesKey("dark_theme")
         val ACTIVE_SERVER_ID = longPreferencesKey("active_server_id")
         val ACTIVE_SESSION_ID = longPreferencesKey("active_session_id")
+        val AUTO_UPDATE_ENABLED = booleanPreferencesKey("auto_update_enabled")
+        val LAST_UPDATE_CHECK_AT = longPreferencesKey("last_update_check_at")
     }
 
     val darkTheme: Flow<Boolean> = context.dataStore.data.map { prefs ->
@@ -31,6 +33,14 @@ class UserPreferences(private val context: Context) {
         prefs[Keys.ACTIVE_SESSION_ID]
     }
 
+    val autoUpdateEnabled: Flow<Boolean> = context.dataStore.data.map { prefs ->
+        prefs[Keys.AUTO_UPDATE_ENABLED] ?: true
+    }
+
+    val lastUpdateCheckAt: Flow<Long> = context.dataStore.data.map { prefs ->
+        prefs[Keys.LAST_UPDATE_CHECK_AT] ?: 0L
+    }
+
     suspend fun setDarkTheme(enabled: Boolean) {
         context.dataStore.edit { it[Keys.DARK_THEME] = enabled }
     }
@@ -41,5 +51,13 @@ class UserPreferences(private val context: Context) {
 
     suspend fun setActiveSessionId(id: Long) {
         context.dataStore.edit { it[Keys.ACTIVE_SESSION_ID] = id }
+    }
+
+    suspend fun setAutoUpdateEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.AUTO_UPDATE_ENABLED] = enabled }
+    }
+
+    suspend fun setLastUpdateCheckAt(timestampMs: Long) {
+        context.dataStore.edit { it[Keys.LAST_UPDATE_CHECK_AT] = timestampMs }
     }
 }

@@ -29,6 +29,8 @@ class SpriteChatRepository(
     val darkTheme: Flow<Boolean> = preferences.darkTheme
     val activeServerId: Flow<Long?> = preferences.activeServerId
     val activeSessionId: Flow<Long?> = preferences.activeSessionId
+    val autoUpdateEnabled: Flow<Boolean> = preferences.autoUpdateEnabled
+    val lastUpdateCheckAt: Flow<Long> = preferences.lastUpdateCheckAt
 
     fun observeMessages(sessionId: Long): Flow<List<ChatMessageEntity>> =
         chatDao.observeMessages(sessionId)
@@ -53,6 +55,10 @@ class SpriteChatRepository(
     suspend fun setActiveServerId(id: Long) = preferences.setActiveServerId(id)
 
     suspend fun setActiveSessionId(id: Long) = preferences.setActiveSessionId(id)
+
+    suspend fun setAutoUpdateEnabled(enabled: Boolean) = preferences.setAutoUpdateEnabled(enabled)
+
+    suspend fun setLastUpdateCheckAt(timestampMs: Long) = preferences.setLastUpdateCheckAt(timestampMs)
 
     suspend fun createSession(title: String = "Новый чат", serverId: Long? = null): Long {
         val id = chatDao.insertSession(
