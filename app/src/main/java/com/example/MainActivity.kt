@@ -57,6 +57,7 @@ import com.example.ui.SpriteChatViewModel
 import com.example.ui.UiEvent
 import com.example.ui.components.BridgeGuideSheet
 import com.example.ui.components.ChatHistorySheet
+import com.example.ui.components.SpriteEditorDialog
 import com.example.ui.components.SpriteInspectorDialog
 import com.example.ui.screens.ChatScreen
 import com.example.ui.screens.GalleryScreen
@@ -209,16 +210,20 @@ private fun SpriteChatRoot(viewModel: SpriteChatViewModel) {
                             onSend = { viewModel.sendPrompt() },
                             onCancel = viewModel::cancelGeneration,
                             onRetryMessage = viewModel::retryMessage,
+                            onEditMessage = viewModel::editMessageIntoComposer,
+                            onDeleteMessage = viewModel::deleteMessage,
                             onInspectSprite = viewModel::openInspector,
                             onVariation = viewModel::generateVariation,
                             onExportSprite = { sprite ->
                                 val factor = if (sprite.width <= 32) 8 else 4
                                 viewModel.exportSprite(sprite, factor)
                             },
+                            onExportSpriteSheet = viewModel::exportSpriteSheet,
                             onShareSprite = { sprite ->
                                 val factor = if (sprite.width <= 32) 8 else 4
                                 viewModel.shareSprite(sprite, factor)
                             },
+                            onCopiedMessage = viewModel::showToast,
                             onUpdateAction = {
                                 when (state.updateState) {
                                     is UpdateState.ReadyToInstall -> viewModel.installReadyUpdate()
@@ -263,6 +268,7 @@ private fun SpriteChatRoot(viewModel: SpriteChatViewModel) {
             activeSessionId = state.activeSessionId,
             onSelect = viewModel::selectSession,
             onCreateNew = viewModel::createNewChat,
+            onRename = viewModel::renameSession,
             onDelete = viewModel::deleteSession,
             onDismiss = { showHistorySheet = false },
         )
@@ -289,8 +295,22 @@ private fun SpriteChatRoot(viewModel: SpriteChatViewModel) {
                 viewModel.closeInspector()
                 viewModel.generateVariation(sprite)
             },
+            onOpenEditor = { viewModel.openEditor(sprite) },
+            onRemoveBackground = { viewModel.applyRemoveBackground(sprite) },
+            onAddOutline = { viewModel.applyOutline(sprite) },
+            onFlipHorizontal = { viewModel.applyFlipHorizontal(sprite) },
             onDelete = { viewModel.deleteSprite(sprite) },
             onCopiedMessage = viewModel::showToast,
+        )
+    }
+
+    state.editingSprite?.let { sprite ->
+        SpriteEditorDialog(
+            sprite = sprite,
+            palette = state.inspectedPalette,
+            onDismiss = viewModel::closeEditor,
+            onSaveEdited = viewModel::saveEditedSprite,
+            onUseInpaintMask = viewModel::useInpaintMaskInChat,
         )
     }
 }

@@ -147,6 +147,7 @@ class LocalPixelClient {
         rawPrompt: String,
         params: GenerationParams,
         referenceBytes: ByteArray?,
+        maskBytes: ByteArray? = null,
     ): Result<GenerationResponse> = withContext(Dispatchers.IO) {
         val baseUrl = normalizeBaseUrl(server.baseUrl)
             ?: return@withContext Result.failure(
@@ -154,11 +155,11 @@ class LocalPixelClient {
             )
 
         val effectivePrompt = params.buildEffectivePrompt(rawPrompt, server.presetEnum)
-        val genPath = resolveGeneratePath(server, referenceBytes != null)
+        val genPath = resolveGeneratePath(server, referenceBytes != null || maskBytes != null)
         val fullUrl = joinUrl(baseUrl, genPath)
         val timeout = server.timeoutSeconds.coerceIn(15, 600).toLong()
 
-        val payloadJson = buildRequestPayload(server, effectivePrompt, params, referenceBytes)
+        val payloadJson = buildRequestPayload(server, effectivePrompt, params, referenceBytes, maskBytes)
         val mediaType = "application/json; charset=utf-8".toMediaType()
         val reqBuilder = Request.Builder()
             .url(fullUrl)
@@ -245,8 +246,12 @@ class LocalPixelClient {
         prompt: String,
         params: GenerationParams,
         referenceBytes: ByteArray?,
+        maskBytes: ByteArray?,
     ): JSONObject {
         val refB64 = referenceBytes?.let { Base64.encodeToString(it, Base64.NO_WRAP) }
+        val maskB64 = maskBytes?.let { Base64.encodeToString(it, Base64.NO_WRAP) }
+        val batchCount = params.effectiveBatchSize()
+
         return when (server.protocolEnum) {
             ProtocolAdapter.BRIDGE_REST -> JSONObject().apply {
                 put("prompt", prompt)
@@ -254,9 +259,21 @@ class LocalPixelClient {
                 put("height", params.size)
                 put("steps", params.steps)
                 put("guidance_scale", params.guidanceScale.toDouble())
-                put("batch_size", params.batchSize)
+                put("batch_size", batchCount)
                 put("transparent_background", params.transparentBg)
                 put("realism_mode", params.realismMode)
+                put("mode", params.mode.id)
+                put("camera_view", params.cameraView.id)
+                if (params.mode == com.example.data.PixelLabMode.ANIMATE) {
+                    put("action", params.animationAction.id)
+                    put("frames", params.animationFrames)
+                }
+                if (params.mode == com.example.data.PixelLabMode.ROTATE) {
+                    put("directions", params.directionsCount)
+                }
+                if (params.mode == com.example.data.PixelLabMode.TILESET) {
+                    put("tileset_format", params.tilesetFormat.id)
+                }
                 if (params.negativePrompt.isNotBlank()) {
                     put("negative_prompt", params.negativePrompt.trim())
                 }
@@ -268,6 +285,9 @@ class LocalPixelClient {
                 }
                 if (refB64 != null) {
                     put("image_base64", refB64)
+                }
+                if (maskB64 != null) {
+                    put("mask_base64", maskB64)
                 }
             }
 
@@ -289,8 +309,12 @@ class LocalPixelClient {
                                 put("guidance_scale", params.guidanceScale.toDouble())
                                 put("engine", params.engine.ifBlank { server.engine })
                                 put("transparent", params.transparentBg)
+                                put("mode", params.mode.id)
+                                put("camera_view", params.cameraView.id)
+                                if (params.negativePrompt.isNotBlank()) put("negative_prompt", params.negativePrompt.trim())
                                 if (params.seed != null) put("seed", params.seed)
                                 if (refB64 != null) put("reference_image", refB64)
+                                if (maskB64 != null) put("mask_image", maskB64)
                             },
                         )
                     },
@@ -304,17 +328,21 @@ class LocalPixelClient {
                 put("height", params.size)
                 put("steps", params.steps)
                 put("cfg_scale", params.guidanceScale.toDouble())
-                put("batch_size", params.batchSize)
+                put("batch_size", batchCount)
                 put("seed", params.seed ?: -1L)
                 if (refB64 != null) {
                     put("init_images", JSONArray().put(refB64))
                     put("denoising_strength", 0.65)
                 }
+                if (maskB64 != null) {
+                    put("mask", maskB64)
+                    put("inpainting_fill", 1)
+                }
             }
 
             ProtocolAdapter.OPENAI_IMAGES -> JSONObject().apply {
                 put("prompt", prompt)
-                put("n", params.batchSize)
+                put("n", batchCount.coerceIn(1, 4))
                 put("size", "${params.size}x${params.size}")
                 put("response_format", "b64_json")
                 if (server.engine.isNotBlank() && server.engine != "auto") {

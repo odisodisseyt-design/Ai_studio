@@ -6,7 +6,6 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -29,6 +28,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AddPhotoAlternate
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Tune
@@ -55,9 +55,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.R
+import com.example.data.AnimationAction
+import com.example.data.CameraView
 import com.example.data.GenerationParams
 import com.example.data.NgenEngine
+import com.example.data.PixelLabMode
 import com.example.data.ServerPresetType
+import com.example.data.TilesetFormat
 import com.example.data.local.ServerProfileEntity
 import java.io.File
 import java.util.Locale
@@ -70,6 +74,7 @@ fun PromptComposer(
     isGenerating: Boolean,
     activeServer: ServerProfileEntity?,
     referencePath: String?,
+    hasInpaintMask: Boolean,
     onPromptChange: (String) -> Unit,
     onToggleParams: () -> Unit,
     onParamsChange: ((GenerationParams) -> GenerationParams) -> Unit,
@@ -92,8 +97,96 @@ fun PromptComposer(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 12.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
+            // PixelLab-inspired generation mode selector
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                PixelLabMode.entries.forEach { mode ->
+                    val selected = params.mode == mode
+                    FilterChip(
+                        selected = selected,
+                        onClick = { onParamsChange { it.copy(mode = mode) } },
+                        label = {
+                            Text(mode.label, style = MaterialTheme.typography.labelMedium)
+                        },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                            selectedLabelColor = MaterialTheme.colorScheme.secondary,
+                        ),
+                        modifier = Modifier.testTag("mode_chip_${mode.id}"),
+                    )
+                }
+            }
+
+            // Contextual sub-controls for Rotate / Animate / Tileset
+            AnimatedVisibility(
+                visible = params.mode != PixelLabMode.SPRITE && params.mode != PixelLabMode.INPAINT,
+                enter = expandVertically() + fadeIn(),
+                exit = shrinkVertically() + fadeOut(),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    when (params.mode) {
+                        PixelLabMode.ROTATE -> {
+                            listOf(4, 8).forEach { dir ->
+                                FilterChip(
+                                    selected = params.directionsCount == dir,
+                                    onClick = { onParamsChange { it.copy(directionsCount = dir) } },
+                                    label = { Text("$dir видов", style = MaterialTheme.typography.labelSmall) },
+                                )
+                            }
+                            CameraView.entries.forEach { view ->
+                                FilterChip(
+                                    selected = params.cameraView == view,
+                                    onClick = { onParamsChange { it.copy(cameraView = view) } },
+                                    label = { Text(view.label, style = MaterialTheme.typography.labelSmall) },
+                                )
+                            }
+                        }
+
+                        PixelLabMode.ANIMATE -> {
+                            AnimationAction.entries.forEach { act ->
+                                FilterChip(
+                                    selected = params.animationAction == act,
+                                    onClick = { onParamsChange { it.copy(animationAction = act) } },
+                                    label = { Text(act.label, style = MaterialTheme.typography.labelSmall) },
+                                )
+                            }
+                            listOf(2, 4, 6).forEach { f ->
+                                FilterChip(
+                                    selected = params.animationFrames == f,
+                                    onClick = { onParamsChange { it.copy(animationFrames = f) } },
+                                    label = { Text("$f к.", style = MaterialTheme.typography.labelSmall) },
+                                )
+                            }
+                        }
+
+                        PixelLabMode.TILESET -> {
+                            TilesetFormat.entries.forEach { fmt ->
+                                FilterChip(
+                                    selected = params.tilesetFormat == fmt,
+                                    onClick = { onParamsChange { it.copy(tilesetFormat = fmt) } },
+                                    label = { Text(fmt.label, style = MaterialTheme.typography.labelSmall) },
+                                )
+                            }
+                        }
+
+                        else -> Unit
+                    }
+                }
+            }
+
             // Compact quick-parameter strip
             Row(
                 modifier = Modifier
@@ -130,7 +223,6 @@ fun PromptComposer(
                     }
                 }
 
-                // Quick size switcher pills
                 sizes.forEach { sz ->
                     val selected = params.size == sz
                     FilterChip(
@@ -145,12 +237,7 @@ fun PromptComposer(
                                 )
                             }
                         },
-                        label = {
-                            Text(
-                                text = "${sz}px",
-                                style = MaterialTheme.typography.labelMedium,
-                            )
-                        },
+                        label = { Text("${sz}px", style = MaterialTheme.typography.labelMedium) },
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
                             selectedLabelColor = MaterialTheme.colorScheme.primary,
@@ -174,12 +261,7 @@ fun PromptComposer(
                     FilterChip(
                         selected = params.transparentBg,
                         onClick = { onParamsChange { it.copy(transparentBg = !it.transparentBg) } },
-                        label = {
-                            Text(
-                                text = "RGBA фон",
-                                style = MaterialTheme.typography.labelMedium,
-                            )
-                        },
+                        label = { Text("RGBA фон", style = MaterialTheme.typography.labelMedium) },
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
                             selectedLabelColor = MaterialTheme.colorScheme.secondary,
@@ -191,12 +273,7 @@ fun PromptComposer(
                     FilterChip(
                         selected = params.realismMode,
                         onClick = { onParamsChange { it.copy(realismMode = !it.realismMode) } },
-                        label = {
-                            Text(
-                                text = "Реализм",
-                                style = MaterialTheme.typography.labelMedium,
-                            )
-                        },
+                        label = { Text("Реализм", style = MaterialTheme.typography.labelMedium) },
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = MaterialTheme.colorScheme.tertiaryContainer,
                             selectedLabelColor = MaterialTheme.colorScheme.tertiary,
@@ -227,10 +304,7 @@ fun PromptComposer(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Text(
-                                text = "Шаги: ${params.steps}",
-                                style = MaterialTheme.typography.titleSmall,
-                            )
+                            Text("Шаги: ${params.steps}", style = MaterialTheme.typography.titleSmall)
                             Text(
                                 text = if (preset == ServerPresetType.LILIPIXEL) {
                                     "рек: 30 (16/32) • 50 (64)"
@@ -292,30 +366,39 @@ fun PromptComposer(
                                 textStyle = MaterialTheme.typography.labelMedium,
                             )
 
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text(
-                                    text = "Варианты",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    listOf(1, 2, 4).forEach { count ->
-                                        FilterChip(
-                                            selected = params.batchSize == count,
-                                            onClick = { onParamsChange { it.copy(batchSize = count) } },
-                                            label = { Text("$count", style = MaterialTheme.typography.labelMedium) },
-                                        )
+                            if (params.mode == PixelLabMode.SPRITE || params.mode == PixelLabMode.TILESET || params.mode == PixelLabMode.INPAINT) {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Text(
+                                        text = "Варианты",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        listOf(1, 2, 4).forEach { count ->
+                                            FilterChip(
+                                                selected = params.batchSize == count,
+                                                onClick = { onParamsChange { it.copy(batchSize = count) } },
+                                                label = { Text("$count", style = MaterialTheme.typography.labelMedium) },
+                                            )
+                                        }
                                     }
                                 }
                             }
                         }
 
+                        OutlinedTextField(
+                            value = params.negativePrompt,
+                            onValueChange = { neg -> onParamsChange { it.copy(negativePrompt = neg) } },
+                            label = { Text("Негативный промпт (необязательно)") },
+                            placeholder = { Text("blurry, antialiasing, smooth gradients") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                            textStyle = MaterialTheme.typography.bodySmall,
+                        )
+
                         if (preset == ServerPresetType.NGENSPRITE) {
                             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Text(
-                                    text = "Движок NgenSprite",
-                                    style = MaterialTheme.typography.titleSmall,
-                                )
+                                Text("Движок NgenSprite", style = MaterialTheme.typography.titleSmall)
                                 Row(
                                     modifier = Modifier.horizontalScroll(rememberScrollState()),
                                     horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -345,7 +428,6 @@ fun PromptComposer(
                                             "Режим реализма (64×64): realistic photo,"
                                         },
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurface,
                                     )
                                     Text(
                                         text = "Совет из карточки модели Pinkstack/LiliPixel-V1-190M",
@@ -368,12 +450,15 @@ fun PromptComposer(
                 }
             }
 
-            // Reference image preview pill
+            // Reference & Inpaint mask preview pill
             if (referencePath != null) {
                 Row(
                     modifier = Modifier
                         .clip(RoundedCornerShape(12.dp))
-                        .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                        .background(
+                            if (hasInpaintMask) MaterialTheme.colorScheme.tertiaryContainer
+                            else MaterialTheme.colorScheme.surfaceContainerHigh
+                        )
                         .padding(start = 6.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -386,8 +471,16 @@ fun PromptComposer(
                             .clip(RoundedCornerShape(8.dp)),
                         contentScale = ContentScale.Crop,
                     )
+                    if (hasInpaintMask) {
+                        Icon(
+                            imageVector = Icons.Rounded.AutoFixHigh,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.tertiary,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
                     Text(
-                        text = "Референс img2img",
+                        text = if (hasInpaintMask) "Спрайт + маска Inpaint" else "Референс img2img",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
@@ -435,7 +528,13 @@ fun PromptComposer(
                     ) {
                         if (promptText.isEmpty()) {
                             Text(
-                                text = "Опишите спрайт (напр. cute pixel knight)...",
+                                text = when (params.mode) {
+                                    PixelLabMode.INPAINT -> "Что изменить в выделенной области?"
+                                    PixelLabMode.ANIMATE -> "Персонаж для анимации (напр. orange cat hero)"
+                                    PixelLabMode.ROTATE -> "Персонаж для 4/8 направлений..."
+                                    PixelLabMode.TILESET -> "Текстура тайла (напр. mossy stone floor)"
+                                    PixelLabMode.SPRITE -> "Опишите спрайт (напр. cute pixel knight)..."
+                                },
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
                                 maxLines = 1,
@@ -456,7 +555,18 @@ fun PromptComposer(
                         )
                     }
 
-                    Spacer(modifier = Modifier.width(6.dp))
+                    if (promptText.isNotEmpty() && !isGenerating) {
+                        IconButton(onClick = { onPromptChange("") }) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "Очистить промпт",
+                                modifier = Modifier.size(18.dp),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.width(2.dp))
 
                     val canSend = promptText.isNotBlank()
                     if (isGenerating) {

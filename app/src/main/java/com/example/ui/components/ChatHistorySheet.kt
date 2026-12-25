@@ -17,17 +17,27 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ChatBubbleOutline
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -46,11 +56,19 @@ fun ChatHistorySheet(
     activeSessionId: Long?,
     onSelect: (Long) -> Unit,
     onCreateNew: () -> Unit,
+    onRename: (Long, String) -> Unit,
     onDelete: (Long) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val dateFmt = SimpleDateFormat("dd MMM, HH:mm", Locale.forLanguageTag("ru"))
+    var searchQuery by remember { mutableStateOf("") }
+    var renamingSession by remember { mutableStateOf<ChatSessionEntity?>(null) }
+
+    val filtered = remember(sessions, searchQuery) {
+        if (searchQuery.isBlank()) sessions
+        else sessions.filter { it.title.contains(searchQuery.trim(), ignoreCase = true) }
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -86,11 +104,29 @@ fun ChatHistorySheet(
                 }
             }
 
+            if (sessions.size >= 3 || searchQuery.isNotBlank()) {
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    placeholder = { Text("Поиск по чатам...") },
+                    leadingIcon = { Icon(Icons.Rounded.Search, null, Modifier.size(20.dp)) },
+                    trailingIcon = {
+                        if (searchQuery.isNotEmpty()) {
+                            IconButton(onClick = { searchQuery = "" }) {
+                                Icon(Icons.Rounded.Close, stringResource(R.string.cd_close), Modifier.size(18.dp))
+                            }
+                        }
+                    },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+
             LazyColumn(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                items(sessions, key = { it.id }) { session ->
+                items(filtered, key = { it.id }) { session ->
                     val selected = session.id == activeSessionId
                     Surface(
                         shape = RoundedCornerShape(14.dp),
@@ -111,7 +147,7 @@ fun ChatHistorySheet(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(start = 14.dp, top = 8.dp, bottom = 8.dp, end = 4.dp),
+                                .padding(start = 14.dp, top = 6.dp, bottom = 6.dp, end = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Icon(
@@ -137,6 +173,14 @@ fun ChatHistorySheet(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
+                            IconButton(onClick = { renamingSession = session }) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Edit,
+                                    contentDescription = "Переименовать чат",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
                             if (sessions.size > 1) {
                                 IconButton(onClick = { onDelete(session.id) }) {
                                     Icon(
@@ -152,5 +196,35 @@ fun ChatHistorySheet(
                 }
             }
         }
+    }
+
+    renamingSession?.let { target ->
+        var text by remember(target.id) { mutableStateOf(target.title) }
+        AlertDialog(
+            onDismissRequest = { renamingSession = null },
+            title = { Text("Переименовать чат") },
+            text = {
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = { text = it },
+                    label = { Text("Название чата") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            },
+            dismissButton = {
+                TextButton(onClick = { renamingSession = null }) { Text("Отмена") }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onRename(target.id, text)
+                        renamingSession = null
+                    },
+                ) {
+                    Text("Сохранить")
+                }
+            },
+        )
     }
 }

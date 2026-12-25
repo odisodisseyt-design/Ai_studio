@@ -8,6 +8,7 @@ import androidx.lifecycle.viewModelScope
 import com.example.data.AppTab
 import com.example.data.ConnectionState
 import com.example.data.GenerationParams
+import com.example.data.PixelLabMode
 import com.example.data.PreviewBgMode
 import com.example.data.PromptSuggestion
 import com.example.data.ServerConnectionStatus
@@ -61,8 +62,10 @@ data class SpriteChatUiState(
     val isGenerating: Boolean = false,
     val referencePath: String? = null,
     val referenceBytes: ByteArray? = null,
+    val inpaintMaskBytes: ByteArray? = null,
     val previewBgMode: PreviewBgMode = PreviewBgMode.CHECKER,
     val inspectedSprite: SpriteEntity? = null,
+    val editingSprite: SpriteEntity? = null,
     val inspectedPalette: List<Int> = emptyList(),
     val galleryFilterPreset: ServerPresetType? = null,
     val galleryFilterSize: Int? = null,
@@ -107,8 +110,10 @@ class SpriteChatViewModel(
     private val _paramsExpanded = MutableStateFlow(false)
     private val _isGenerating = MutableStateFlow(false)
     private val _reference = MutableStateFlow<Pair<String, ByteArray>?>(null)
+    private val _inpaintMaskBytes = MutableStateFlow<ByteArray?>(null)
     private val _previewBgMode = MutableStateFlow(PreviewBgMode.CHECKER)
     private val _inspectedSprite = MutableStateFlow<SpriteEntity?>(null)
+    private val _editingSprite = MutableStateFlow<SpriteEntity?>(null)
     private val _inspectedPalette = MutableStateFlow<List<Int>>(emptyList())
     private val _galleryFilterPreset = MutableStateFlow<ServerPresetType?>(null)
     private val _galleryFilterSize = MutableStateFlow<Int?>(null)
@@ -143,12 +148,12 @@ class SpriteChatViewModel(
 
     private val localUiPart2 = combine(
         _isGenerating,
-        _reference,
+        combine(_reference, _inpaintMaskBytes) { r, m -> r to m },
         _previewBgMode,
-        _inspectedSprite,
+        combine(_inspectedSprite, _editingSprite) { i, e -> i to e },
         _inspectedPalette,
-    ) { gen, ref, bg, sprite, palette ->
-        LocalPart2(gen, ref, bg, sprite, palette)
+    ) { gen, refMask, bg, inspEdit, palette ->
+        LocalPart2(gen, refMask.first, refMask.second, bg, inspEdit.first, inspEdit.second, palette)
     }
 
     private val galleryFiltersFlow = combine(
@@ -203,8 +208,10 @@ class SpriteChatViewModel(
             isGenerating = p2.isGenerating,
             referencePath = p2.reference?.first,
             referenceBytes = p2.reference?.second,
+            inpaintMaskBytes = p2.maskBytes,
             previewBgMode = p2.previewBgMode,
             inspectedSprite = p2.inspectedSprite,
+            editingSprite = p2.editingSprite,
             inspectedPalette = p2.inspectedPalette,
             galleryFilterPreset = filters.first,
             galleryFilterSize = filters.second,
@@ -274,6 +281,10 @@ class SpriteChatViewModel(
                 steps = if (suggestion.size >= 64) 50 else 30,
                 transparentBg = suggestion.transparent,
                 realismMode = suggestion.realism,
+                mode = suggestion.mode,
+                cameraView = suggestion.cameraView,
+                animationAction = suggestion.animationAction,
+                tilesetFormat = suggestion.tilesetFormat,
             )
         }
     }
@@ -324,6 +335,107 @@ class SpriteChatViewModel(
 
     fun clearReference() {
         _reference.value = null
+        _inpaintMaskBytes.value = null
+    }
+
+    fun editMessageIntoComposer(message: ChatMessageEntity) {
+        _promptText.value = message.text
+        _params.update {
+            it.copy(
+                size = if (message.width in listOf(16, 32, 64, 128)) message.width else it.size,
+                steps = message.steps,
+                guidanceScale = message.guidanceScale,
+                seed = message.seed,
+                transparentBg = message.transparentBg,
+                realismMode = message.realismMode,
+                engine = message.engine,
+            )
+        }
+    }
+
+    fun deleteMessage(message: ChatMessageEntity) {
+        viewModelScope.launch {
+            repository.deleteMessage(message.id)
+            _events.emit(UiEvent.Snackbar("Сообщение удалено"))
+        }
+    }
+
+    fun openEditor(sprite: SpriteEntity) {
+        _editingSprite.value = sprite
+    }
+
+    fun closeEditor() {
+        _editingSprite.value = null
+    }
+
+    fun saveEditedSprite(bitmap: android.graphics.Bitmap) {
+        val target = _editingSprite.value ?: _inspectedSprite.value ?: return
+        viewModelScope.launch {
+            val saved = repository.saveEditedSprite(target, bitmap)
+            _editingSprite.value = null
+            _inspectedSprite.value = saved
+            _inspectedPalette.value = repository.extractPalette(saved.filePath)
+            _events.emit(UiEvent.Snackbar("Сохранена новая копия спрайта"))
+        }
+    }
+
+    fun useInpaintMaskInChat(spritePath: String, maskBytes: ByteArray) {
+        viewModelScope.launch {
+            val refBytes = repository.readFileBytes(spritePath) ?: return@launch
+            _reference.value = spritePath to refBytes
+            _inpaintMaskBytes.value = maskBytes
+            _params.update { it.copy(mode = PixelLabMode.INPAINT) }
+            _editingSprite.value = null
+            _inspectedSprite.value = null
+            _activeTab.value = AppTab.CHAT
+            _events.emit(UiEvent.Snackbar("Маска добавлена! Опишите, что перерисовать"))
+        }
+    }
+
+    fun applyRemoveBackground(sprite: SpriteEntity) {
+        viewModelScope.launch {
+            val res = repository.removeBackground(sprite)
+            if (res != null) {
+                _inspectedSprite.value = res
+                _inspectedPalette.value = repository.extractPalette(res.filePath)
+                _events.emit(UiEvent.Snackbar("Фон удалён (сохранена копия RGBA)"))
+            }
+        }
+    }
+
+    fun applyOutline(sprite: SpriteEntity) {
+        viewModelScope.launch {
+            val res = repository.addOutline(sprite)
+            if (res != null) {
+                _inspectedSprite.value = res
+                _inspectedPalette.value = repository.extractPalette(res.filePath)
+                _events.emit(UiEvent.Snackbar("Добавлена обводка 1px"))
+            }
+        }
+    }
+
+    fun applyFlipHorizontal(sprite: SpriteEntity) {
+        viewModelScope.launch {
+            val res = repository.flipSpriteHorizontal(sprite)
+            if (res != null) {
+                _inspectedSprite.value = res
+                _events.emit(UiEvent.Snackbar("Спрайт отражён по горизонтали"))
+            }
+        }
+    }
+
+    fun exportSpriteSheet(sprites: List<SpriteEntity>) {
+        val first = sprites.firstOrNull() ?: return
+        val factor = if (first.width <= 32) 4 else 2
+        viewModelScope.launch {
+            repository.exportSpriteSheet(sprites, factor)
+                .onSuccess { name ->
+                    _events.emit(UiEvent.Snackbar("Спрайтшит сохранён ($name)"))
+                }
+                .onFailure { e ->
+                    _events.emit(UiEvent.Snackbar("Ошибка склейки: ${e.message}"))
+                }
+        }
     }
 
     fun sendPrompt(overridePrompt: String? = null, overrideSeed: Long? = null, useOverrideSeed: Boolean = false) {
@@ -343,6 +455,7 @@ class SpriteChatViewModel(
             state.params
         }
         val ref = _reference.value
+        val mask = _inpaintMaskBytes.value
 
         if (overridePrompt == null) {
             _promptText.value = ""
@@ -359,6 +472,7 @@ class SpriteChatViewModel(
                 params = sendParams,
                 referencePath = ref?.first,
                 referenceBytes = ref?.second,
+                maskBytes = mask,
             )
             _isGenerating.value = false
             res.onSuccess {
@@ -720,8 +834,10 @@ class SpriteChatViewModel(
     private data class LocalPart2(
         val isGenerating: Boolean,
         val reference: Pair<String, ByteArray>?,
+        val maskBytes: ByteArray?,
         val previewBgMode: PreviewBgMode,
         val inspectedSprite: SpriteEntity?,
+        val editingSprite: SpriteEntity?,
         val inspectedPalette: List<Int>,
     )
 

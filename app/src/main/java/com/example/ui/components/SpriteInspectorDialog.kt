@@ -24,15 +24,20 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.AutoFixHigh
+import androidx.compose.material.icons.rounded.BorderAll
+import androidx.compose.material.icons.rounded.Brush
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Contrast
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Flip
 import androidx.compose.material.icons.rounded.GridOn
 import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.ViewModule
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -78,11 +83,16 @@ fun SpriteInspectorDialog(
     onShare: (Int) -> Unit,
     onReusePrompt: () -> Unit,
     onVariation: () -> Unit,
+    onOpenEditor: () -> Unit,
+    onRemoveBackground: () -> Unit,
+    onAddOutline: () -> Unit,
+    onFlipHorizontal: () -> Unit,
     onDelete: () -> Unit,
     onCopiedMessage: (String) -> Unit,
 ) {
     val clipboard = LocalClipboardManager.current
     var showGrid by remember { mutableStateOf(sprite.width <= 64) }
+    var tilePreview by remember { mutableStateOf(false) }
     var bgMode by remember { mutableStateOf(initialBgMode) }
     var upscaleFactor by remember {
         mutableIntStateOf(
@@ -119,15 +129,15 @@ fun SpriteInspectorDialog(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.weight(1f),
+                    ) {
                         IconButton(
                             onClick = onDismiss,
                             modifier = Modifier.testTag("inspector_close_button"),
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Close,
-                                contentDescription = stringResource(R.string.cd_close),
-                            )
+                            Icon(Icons.Rounded.Close, stringResource(R.string.cd_close))
                         }
                         Column {
                             Text(
@@ -143,6 +153,16 @@ fun SpriteInspectorDialog(
                     }
 
                     Row {
+                        IconButton(
+                            onClick = { tilePreview = !tilePreview },
+                            modifier = Modifier.testTag("inspector_tile_toggle"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.ViewModule,
+                                contentDescription = "Предпросмотр тайла 3×3",
+                                tint = if (tilePreview) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                         IconButton(
                             onClick = { showGrid = !showGrid },
                             modifier = Modifier.testTag("inspector_grid_toggle"),
@@ -179,7 +199,7 @@ fun SpriteInspectorDialog(
                     }
                 }
 
-                // Interactive zoomable pixel canvas
+                // Interactive zoomable pixel canvas (Single or 3×3 Seamless Tile Preview)
                 Box(
                     modifier = Modifier
                         .weight(1f)
@@ -190,31 +210,56 @@ fun SpriteInspectorDialog(
                             detectTransformGestures { _, panChange, zoomChange, _ ->
                                 val nextZoom = (zoom * zoomChange).coerceIn(1f, 6f)
                                 zoom = nextZoom
-                                pan = if (nextZoom <= 1.01f) {
-                                    Offset.Zero
-                                } else {
-                                    pan + panChange
-                                }
+                                pan = if (nextZoom <= 1.01f) Offset.Zero else pan + panChange
                             }
                         },
                     contentAlignment = Alignment.Center,
                 ) {
-                    PixelArtView(
-                        filePath = sprite.filePath,
-                        contentDescription = sprite.prompt,
-                        bgMode = bgMode,
-                        showGrid = showGrid,
-                        darkPalette = darkTheme,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .aspectRatio(1f)
-                            .graphicsLayer(
-                                scaleX = zoom,
-                                scaleY = zoom,
-                                translationX = pan.x,
-                                translationY = pan.y,
-                            ),
-                    )
+                    if (tilePreview) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .aspectRatio(1f)
+                                .graphicsLayer(
+                                    scaleX = zoom,
+                                    scaleY = zoom,
+                                    translationX = pan.x,
+                                    translationY = pan.y,
+                                ),
+                        ) {
+                            repeat(3) {
+                                Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                                    repeat(3) {
+                                        PixelArtView(
+                                            filePath = sprite.filePath,
+                                            contentDescription = sprite.prompt,
+                                            bgMode = bgMode,
+                                            showGrid = false,
+                                            darkPalette = darkTheme,
+                                            modifier = Modifier.weight(1f).fillMaxSize(),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        PixelArtView(
+                            filePath = sprite.filePath,
+                            contentDescription = sprite.prompt,
+                            bgMode = bgMode,
+                            showGrid = showGrid,
+                            darkPalette = darkTheme,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .aspectRatio(1f)
+                                .graphicsLayer(
+                                    scaleX = zoom,
+                                    scaleY = zoom,
+                                    translationX = pan.x,
+                                    translationY = pan.y,
+                                ),
+                        )
+                    }
 
                     if (zoom > 1.05f) {
                         Surface(
@@ -237,7 +282,7 @@ fun SpriteInspectorDialog(
                     }
                 }
 
-                // Details & export panel
+                // Details, PixelLab studio tools & export panel
                 Surface(
                     color = MaterialTheme.colorScheme.surface,
                     shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
@@ -249,8 +294,42 @@ fun SpriteInspectorDialog(
                             .fillMaxWidth()
                             .verticalScroll(rememberScrollState())
                             .padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
+                        // On-device PixelLab quick tools
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            FilterChip(
+                                selected = false,
+                                onClick = onOpenEditor,
+                                leadingIcon = { Icon(Icons.Rounded.Brush, null, Modifier.size(16.dp)) },
+                                label = { Text("Редактор / Маска") },
+                                modifier = Modifier.testTag("open_editor_chip"),
+                            )
+                            FilterChip(
+                                selected = false,
+                                onClick = onRemoveBackground,
+                                leadingIcon = { Icon(Icons.Rounded.AutoFixHigh, null, Modifier.size(16.dp)) },
+                                label = { Text("Убрать фон") },
+                            )
+                            FilterChip(
+                                selected = false,
+                                onClick = onAddOutline,
+                                leadingIcon = { Icon(Icons.Rounded.BorderAll, null, Modifier.size(16.dp)) },
+                                label = { Text("Обводка 1px") },
+                            )
+                            FilterChip(
+                                selected = false,
+                                onClick = onFlipHorizontal,
+                                leadingIcon = { Icon(Icons.Rounded.Flip, null, Modifier.size(16.dp)) },
+                                label = { Text("Отразить") },
+                            )
+                        }
+
                         // Prompt card with copy button
                         Surface(
                             shape = RoundedCornerShape(14.dp),
@@ -273,11 +352,7 @@ fun SpriteInspectorDialog(
                                         onCopiedMessage("Промпт скопирован")
                                     },
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.ContentCopy,
-                                        contentDescription = stringResource(R.string.cd_copy),
-                                        modifier = Modifier.size(18.dp),
-                                    )
+                                    Icon(Icons.Rounded.ContentCopy, stringResource(R.string.cd_copy), Modifier.size(18.dp))
                                 }
                             }
                         }
@@ -286,8 +361,8 @@ fun SpriteInspectorDialog(
                         if (palette.isNotEmpty()) {
                             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Text(
-                                    text = "Палитра (${palette.size} цв.)",
-                                    style = MaterialTheme.typography.labelMedium,
+                                    text = "Палитра (${palette.size} цв.) — нажмите для копирования HEX",
+                                    style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                                 Row(
@@ -302,11 +377,10 @@ fun SpriteInspectorDialog(
                                             shape = RoundedCornerShape(10.dp),
                                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                                             color = MaterialTheme.colorScheme.surfaceContainer,
-                                            modifier = Modifier
-                                                .clickable {
-                                                    clipboard.setText(AnnotatedString(hex))
-                                                    onCopiedMessage("Цвет $hex скопирован")
-                                                },
+                                            modifier = Modifier.clickable {
+                                                clipboard.setText(AnnotatedString(hex))
+                                                onCopiedMessage("Цвет $hex скопирован")
+                                            },
                                         ) {
                                             Row(
                                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
@@ -319,10 +393,7 @@ fun SpriteInspectorDialog(
                                                         .clip(CircleShape)
                                                         .background(Color(argb)),
                                                 )
-                                                Text(
-                                                    text = hex,
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                )
+                                                Text(hex, style = MaterialTheme.typography.labelSmall)
                                             }
                                         }
                                     }
@@ -331,9 +402,9 @@ fun SpriteInspectorDialog(
                         }
 
                         // Nearest-neighbor upscale export picker
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text(
-                                text = "Масштаб экспорта PNG (без размытия): ${sprite.width * upscaleFactor}×${sprite.height * upscaleFactor}",
+                                text = "Экспорт PNG (без размытия): ${sprite.width * upscaleFactor}×${sprite.height * upscaleFactor}",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -352,7 +423,6 @@ fun SpriteInspectorDialog(
                             }
                         }
 
-                        // Primary actions
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),

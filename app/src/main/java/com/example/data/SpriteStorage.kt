@@ -192,6 +192,205 @@ class SpriteStorage(private val context: Context) {
                 .map { it.key }
         }
 
+    suspend fun saveBitmapAsSprite(bitmap: Bitmap): SavedSpriteResult = withContext(Dispatchers.IO) {
+        val file = File(spritesDir, "edit_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(6)}.png")
+        FileOutputStream(file).use { out ->
+            bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+        }
+        SavedSpriteResult(
+            filePath = file.absolutePath,
+            width = bitmap.width,
+            height = bitmap.height,
+            hasAlpha = detectTransparency(bitmap),
+        )
+    }
+
+    suspend fun saveInpaintMaskBytes(maskBytes: ByteArray): String = withContext(Dispatchers.IO) {
+        val file = File(spritesDir, "mask_${System.currentTimeMillis()}.png")
+        FileOutputStream(file).use { it.write(maskBytes) }
+        file.absolutePath
+    }
+
+    suspend fun readFileBytes(filePath: String): ByteArray? = withContext(Dispatchers.IO) {
+        runCatching {
+            val f = File(filePath)
+            if (f.exists()) f.readBytes() else null
+        }.getOrNull()
+    }
+
+    suspend fun removeCornerBackground(filePath: String, tolerance: Int = 28): SavedSpriteResult? =
+        withContext(Dispatchers.IO) {
+            val src = BitmapFactory.decodeFile(filePath) ?: return@withContext null
+            val bmp = src.copy(Bitmap.Config.ARGB_8888, true)
+            if (src !== bmp) src.recycle()
+
+            val w = bmp.width
+            val h = bmp.height
+            val visited = BooleanArray(w * h)
+            val queue = ArrayDeque<Int>()
+            val seeds = listOf(0, w - 1, (h - 1) * w, (h - 1) * w + (w - 1))
+            val refColor = bmp.getPixel(0, 0)
+            val refA = Color.alpha(refColor)
+            val refR = Color.red(refColor)
+            val refG = Color.green(refColor)
+            val refB = Color.blue(refColor)
+
+            fun matches(px: Int): Boolean {
+                val a = Color.alpha(px)
+                if (a < 20) return true
+                if (refA < 20) return false
+                val dr = kotlin.math.abs(Color.red(px) - refR)
+                val dg = kotlin.math.abs(Color.green(px) - refG)
+                val db = kotlin.math.abs(Color.blue(px) - refB)
+                return dr + dg + db <= tolerance * 3
+            }
+
+            seeds.forEach { idx ->
+                val x = idx % w
+                val y = idx / w
+                if (!visited[idx] && matches(bmp.getPixel(x, y))) {
+                    visited[idx] = true
+                    queue.add(idx)
+                }
+            }
+
+            while (queue.isNotEmpty()) {
+                val idx = queue.removeFirst()
+                val x = idx % w
+                val y = idx / w
+                bmp.setPixel(x, y, Color.TRANSPARENT)
+
+                if (x > 0) {
+                    val n = idx - 1
+                    if (!visited[n] && matches(bmp.getPixel(x - 1, y))) {
+                        visited[n] = true; queue.add(n)
+                    }
+                }
+                if (x + 1 < w) {
+                    val n = idx + 1
+                    if (!visited[n] && matches(bmp.getPixel(x + 1, y))) {
+                        visited[n] = true; queue.add(n)
+                    }
+                }
+                if (y > 0) {
+                    val n = idx - w
+                    if (!visited[n] && matches(bmp.getPixel(x, y - 1))) {
+                        visited[n] = true; queue.add(n)
+                    }
+                }
+                if (y + 1 < h) {
+                    val n = idx + w
+                    if (!visited[n] && matches(bmp.getPixel(x, y + 1))) {
+                        visited[n] = true; queue.add(n)
+                    }
+                }
+            }
+
+            val saved = saveBitmapAsSprite(bmp)
+            bmp.recycle()
+            saved
+        }
+
+    suspend fun addPixelOutline(filePath: String, outlineColor: Int = Color.rgb(18, 22, 31)): SavedSpriteResult? =
+        withContext(Dispatchers.IO) {
+            val src = BitmapFactory.decodeFile(filePath) ?: return@withContext null
+            val w = src.width
+            val h = src.height
+            val out = src.copy(Bitmap.Config.ARGB_8888, true)
+
+            for (y in 0 until h) {
+                for (x in 0 until w) {
+                    if (Color.alpha(src.getPixel(x, y)) < 32) {
+                        val hasOpaqueNeighbor =
+                            (x > 0 && Color.alpha(src.getPixel(x - 1, y)) > 160) ||
+                            (x + 1 < w && Color.alpha(src.getPixel(x + 1, y)) > 160) ||
+                            (y > 0 && Color.alpha(src.getPixel(x, y - 1)) > 160) ||
+                            (y + 1 < h && Color.alpha(src.getPixel(x, y + 1)) > 160)
+                        if (hasOpaqueNeighbor) {
+                            out.setPixel(x, y, outlineColor)
+                        }
+                    }
+                }
+            }
+            src.recycle()
+            val saved = saveBitmapAsSprite(out)
+            out.recycle()
+            saved
+        }
+
+    suspend fun flipHorizontal(filePath: String): SavedSpriteResult? = withContext(Dispatchers.IO) {
+        val src = BitmapFactory.decodeFile(filePath) ?: return@withContext null
+        val matrix = android.graphics.Matrix().apply { postScale(-1f, 1f, src.width / 2f, src.height / 2f) }
+        val flipped = Bitmap.createBitmap(src, 0, 0, src.width, src.height, matrix, false)
+        src.recycle()
+        val saved = saveBitmapAsSprite(flipped)
+        flipped.recycle()
+        saved
+    }
+
+    suspend fun exportSpriteSheetToGallery(
+        filePaths: List<String>,
+        upscaleFactor: Int,
+        label: String,
+    ): Result<String> = withContext(Dispatchers.IO) {
+        runCatching {
+            val bitmaps = filePaths.mapNotNull { BitmapFactory.decodeFile(it) }
+            if (bitmaps.isEmpty()) error("Нет кадров для спрайтшита")
+            val frameW = bitmaps.maxOf { it.width }
+            val frameH = bitmaps.maxOf { it.height }
+            val safeFactor = upscaleFactor.coerceIn(1, 8)
+            val totalW = frameW * bitmaps.size * safeFactor
+            val totalH = frameH * safeFactor
+
+            val sheet = Bitmap.createBitmap(totalW, totalH, Bitmap.Config.ARGB_8888)
+            val canvas = android.graphics.Canvas(sheet)
+            val paint = android.graphics.Paint().apply {
+                isFilterBitmap = false
+                isAntiAlias = false
+            }
+
+            bitmaps.forEachIndexed { idx, bmp ->
+                val dst = android.graphics.Rect(
+                    idx * frameW * safeFactor,
+                    0,
+                    (idx + 1) * frameW * safeFactor,
+                    frameH * safeFactor,
+                )
+                canvas.drawBitmap(bmp, null, dst, paint)
+                bmp.recycle()
+            }
+
+            val safeName = label.lowercase()
+                .replace(Regex("[^a-z0-9]+"), "_")
+                .trim('_')
+                .take(20)
+                .ifEmpty { "sheet" }
+            val fileName = "spritesheet_${safeName}_${bitmaps.size}f_${totalW}x${totalH}.png"
+
+            val resolver = context.contentResolver
+            val values = ContentValues().apply {
+                put(MediaStore.Images.Media.DISPLAY_NAME, fileName)
+                put(MediaStore.Images.Media.MIME_TYPE, "image/png")
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/SpriteChat")
+                    put(MediaStore.Images.Media.IS_PENDING, 1)
+                }
+            }
+            val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+                ?: error("Не удалось сохранить спрайтшит")
+            resolver.openOutputStream(uri)?.use { out ->
+                sheet.compress(Bitmap.CompressFormat.PNG, 100, out)
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                values.clear()
+                values.put(MediaStore.Images.Media.IS_PENDING, 0)
+                resolver.update(uri, values, null, null)
+            }
+            sheet.recycle()
+            fileName
+        }
+    }
+
     fun deleteFileQuietly(path: String) {
         runCatching {
             val f = File(path)

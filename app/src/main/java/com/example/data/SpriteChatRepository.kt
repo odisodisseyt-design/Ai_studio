@@ -98,6 +98,84 @@ class SpriteChatRepository(
     suspend fun saveReferenceImage(uri: Uri): Pair<String, ByteArray>? =
         storage.saveReferenceUri(uri)
 
+    suspend fun deleteMessage(messageId: Long) = chatDao.deleteMessageById(messageId)
+
+    suspend fun saveInpaintMaskBytes(maskBytes: ByteArray): String =
+        storage.saveInpaintMaskBytes(maskBytes)
+
+    suspend fun readFileBytes(filePath: String): ByteArray? =
+        storage.readFileBytes(filePath)
+
+    suspend fun saveEditedSprite(source: SpriteEntity, bitmap: android.graphics.Bitmap): SpriteEntity {
+        val saved = storage.saveBitmapAsSprite(bitmap)
+        val newSprite = SpriteEntity(
+            messageId = source.messageId,
+            sessionId = source.sessionId,
+            filePath = saved.filePath,
+            prompt = source.prompt,
+            modelName = "${source.modelName} (правка)",
+            presetType = source.presetType,
+            width = saved.width,
+            height = saved.height,
+            seed = source.seed,
+            steps = source.steps,
+            guidanceScale = source.guidanceScale,
+            hasAlpha = saved.hasAlpha,
+        )
+        spriteDao.insertAll(listOf(newSprite))
+        return newSprite
+    }
+
+    suspend fun removeBackground(source: SpriteEntity): SpriteEntity? {
+        val saved = storage.removeCornerBackground(source.filePath) ?: return null
+        val newSprite = source.copy(
+            id = 0,
+            filePath = saved.filePath,
+            width = saved.width,
+            height = saved.height,
+            hasAlpha = saved.hasAlpha,
+            modelName = "${source.modelName} (без фона)",
+            createdAt = System.currentTimeMillis(),
+        )
+        spriteDao.insertAll(listOf(newSprite))
+        return newSprite
+    }
+
+    suspend fun addOutline(source: SpriteEntity): SpriteEntity? {
+        val saved = storage.addPixelOutline(source.filePath) ?: return null
+        val newSprite = source.copy(
+            id = 0,
+            filePath = saved.filePath,
+            width = saved.width,
+            height = saved.height,
+            hasAlpha = saved.hasAlpha,
+            modelName = "${source.modelName} (обводка)",
+            createdAt = System.currentTimeMillis(),
+        )
+        spriteDao.insertAll(listOf(newSprite))
+        return newSprite
+    }
+
+    suspend fun flipSpriteHorizontal(source: SpriteEntity): SpriteEntity? {
+        val saved = storage.flipHorizontal(source.filePath) ?: return null
+        val newSprite = source.copy(
+            id = 0,
+            filePath = saved.filePath,
+            width = saved.width,
+            height = saved.height,
+            hasAlpha = saved.hasAlpha,
+            modelName = "${source.modelName} (отражён)",
+            createdAt = System.currentTimeMillis(),
+        )
+        spriteDao.insertAll(listOf(newSprite))
+        return newSprite
+    }
+
+    suspend fun exportSpriteSheet(sprites: List<SpriteEntity>, upscaleFactor: Int): Result<String> {
+        val label = sprites.firstOrNull()?.prompt ?: "sheet"
+        return storage.exportSpriteSheetToGallery(sprites.map { it.filePath }, upscaleFactor, label)
+    }
+
     suspend fun sendPromptAndGenerate(
         sessionId: Long,
         server: ServerProfileEntity,
@@ -105,9 +183,11 @@ class SpriteChatRepository(
         params: GenerationParams,
         referencePath: String?,
         referenceBytes: ByteArray?,
+        maskBytes: ByteArray? = null,
     ): Result<Int> {
         val cleanPrompt = rawPrompt.trim()
         val effectivePrompt = params.buildEffectivePrompt(cleanPrompt, server.presetEnum)
+        val batchCount = params.effectiveBatchSize()
 
         // Auto-title fresh chat on first user message
         val session = chatDao.getSessionById(sessionId)
@@ -131,7 +211,7 @@ class SpriteChatRepository(
                 steps = params.steps,
                 guidanceScale = params.guidanceScale,
                 seed = params.seed,
-                batchSize = params.batchSize,
+                batchSize = batchCount,
                 transparentBg = params.transparentBg,
                 realismMode = params.realismMode,
                 engine = params.engine,
@@ -139,7 +219,7 @@ class SpriteChatRepository(
             )
         )
 
-        val result = client.generate(server, cleanPrompt, params, referenceBytes)
+        val result = client.generate(server, cleanPrompt, params, referenceBytes, maskBytes)
         return result.fold(
             onSuccess = { response ->
                 val messageId = chatDao.insertMessage(
@@ -202,7 +282,7 @@ class SpriteChatRepository(
                         steps = params.steps,
                         guidanceScale = params.guidanceScale,
                         seed = params.seed,
-                        batchSize = params.batchSize,
+                        batchSize = batchCount,
                         transparentBg = params.transparentBg,
                         realismMode = params.realismMode,
                         engine = params.engine,

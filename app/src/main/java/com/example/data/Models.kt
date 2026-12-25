@@ -46,7 +46,7 @@ enum class ProtocolAdapter(
     SD_WEBUI(
         displayName = "SD WebUI / Forge (A1111)",
         shortName = "SD WebUI",
-        description = "POST /sdapi/v1/txt2img (или img2img при прикреплении референса).",
+        description = "POST /sdapi/v1/txt2img (или img2img при прикреплении референса/маски).",
         defaultPath = "/sdapi/v1/txt2img",
         defaultHealthPath = "/sdapi/v1/sd-models",
     ),
@@ -66,6 +66,39 @@ enum class NgenEngine(val id: String, val label: String) {
     SD15("sd15", "SD 1.5"),
     SDXL("sdxl", "SDXL"),
     FLUX2_KLEIN("flux2_klein", "FLUX.2 klein"),
+}
+
+enum class PixelLabMode(
+    val id: String,
+    val label: String,
+    val hint: String,
+) {
+    SPRITE("sprite", "Спрайт", "Обычная генерация персонажа или предмета"),
+    ROTATE("rotate", "4/8 видов", "Повороты персонажа для RPG и top-down игр"),
+    ANIMATE("animate", "Анимация", "Кадры ходьбы, атаки или стойки + склейка в спрайтшит"),
+    TILESET("tileset", "Тайлсет", "Бесшовная текстура/тайл для карт и окружения"),
+    INPAINT("inpaint", "Правка", "Перерисовка выбранной маски поверх спрайта"),
+}
+
+enum class CameraView(val id: String, val label: String, val promptTag: String) {
+    SIDE("side", "Сбоку", "side view"),
+    TOP_DOWN("top_down", "Top-down", "top-down view"),
+    ISOMETRIC("isometric", "Изометрия", "isometric view"),
+}
+
+enum class AnimationAction(val id: String, val label: String, val promptTag: String) {
+    IDLE("idle", "Стойка", "idle breathing animation frame"),
+    WALK("walk", "Ходьба", "walk cycle animation frame"),
+    RUN("run", "Бег", "running cycle animation frame"),
+    ATTACK("attack", "Атака", "attack swing animation frame"),
+    JUMP("jump", "Прыжок", "jumping animation frame"),
+}
+
+enum class TilesetFormat(val id: String, val label: String, val promptTag: String) {
+    SQUARE("square", "Top-down", "seamless top-down game tile texture"),
+    ISOMETRIC("isometric", "Изометрия", "isometric game terrain tile"),
+    PLATFORMER("platformer", "Платформер", "2d platformer side-view ground tile"),
+    HEX("hex", "Гекс", "hexagonal strategy map tile"),
 }
 
 enum class ConnectionState {
@@ -97,28 +130,66 @@ data class GenerationParams(
     val size: Int = 32,
     val steps: Int = 30,
     val guidanceScale: Float = 3.0f,
-    val seed: Long? = null, // null = random
+    val seed: Long? = null,
     val batchSize: Int = 1,
     val transparentBg: Boolean = true,
     val realismMode: Boolean = false,
     val negativePrompt: String = "",
     val engine: String = NgenEngine.AUTO.id,
+    val mode: PixelLabMode = PixelLabMode.SPRITE,
+    val cameraView: CameraView = CameraView.SIDE,
+    val directionsCount: Int = 4,
+    val animationAction: AnimationAction = AnimationAction.WALK,
+    val animationFrames: Int = 4,
+    val tilesetFormat: TilesetFormat = TilesetFormat.SQUARE,
 ) {
     fun buildEffectivePrompt(rawPrompt: String, preset: ServerPresetType): String {
         var result = rawPrompt.trim()
         if (result.isEmpty()) return result
+
+        // Add PixelLab-style structural tags to guide local models cleanly
+        when (mode) {
+            PixelLabMode.SPRITE -> Unit
+            PixelLabMode.ROTATE -> {
+                if (!result.lowercase().contains("view")) {
+                    result = "$result, ${cameraView.promptTag}, character turnaround ${directionsCount} directions"
+                }
+            }
+            PixelLabMode.ANIMATE -> {
+                if (!result.lowercase().contains("animation")) {
+                    result = "$result, ${animationAction.promptTag}, ${cameraView.promptTag}"
+                }
+            }
+            PixelLabMode.TILESET -> {
+                if (!result.lowercase().contains("tile")) {
+                    result = "$result, ${tilesetFormat.promptTag}, seamless repeating edges"
+                }
+            }
+            PixelLabMode.INPAINT -> {
+                if (!result.lowercase().contains("pixel art")) {
+                    result = "$result, matching pixel art style"
+                }
+            }
+        }
+
         if (preset == ServerPresetType.LILIPIXEL) {
             if (size == 64 && realismMode) {
                 if (!result.lowercase().startsWith("realistic photo")) {
                     result = "realistic photo, $result"
                 }
-            } else if (size <= 32 && transparentBg) {
+            } else if (size <= 32 && transparentBg && mode != PixelLabMode.TILESET) {
                 if (!result.lowercase().contains("transparent background")) {
                     result = "$result, transparent background"
                 }
             }
         }
         return result
+    }
+
+    fun effectiveBatchSize(): Int = when (mode) {
+        PixelLabMode.ROTATE -> directionsCount.coerceIn(1, 8)
+        PixelLabMode.ANIMATE -> animationFrames.coerceIn(1, 8)
+        else -> batchSize.coerceIn(1, 4)
     }
 }
 
@@ -135,6 +206,10 @@ data class PromptSuggestion(
     val size: Int,
     val transparent: Boolean = true,
     val realism: Boolean = false,
+    val mode: PixelLabMode = PixelLabMode.SPRITE,
+    val cameraView: CameraView = CameraView.SIDE,
+    val animationAction: AnimationAction = AnimationAction.WALK,
+    val tilesetFormat: TilesetFormat = TilesetFormat.SQUARE,
 )
 
 object PromptPresets {
@@ -152,28 +227,34 @@ object PromptPresets {
             transparent = true,
         ),
         PromptSuggestion(
-            label = "Корги 32×32",
-            prompt = "cute border collie dog with a purple collar",
+            label = "4 вида (RPG)",
+            prompt = "pixel art mage with blue cloak and wooden staff",
             size = 32,
             transparent = true,
+            mode = PixelLabMode.ROTATE,
+            cameraView = CameraView.TOP_DOWN,
+        ),
+        PromptSuggestion(
+            label = "Ходьба 4 к.",
+            prompt = "cute orange cat hero",
+            size = 32,
+            transparent = true,
+            mode = PixelLabMode.ANIMATE,
+            animationAction = AnimationAction.WALK,
+        ),
+        PromptSuggestion(
+            label = "Тайл травы",
+            prompt = "mossy cobblestone dungeon floor with tiny grass tufts",
+            size = 32,
+            transparent = false,
+            mode = PixelLabMode.TILESET,
+            tilesetFormat = TilesetFormat.SQUARE,
         ),
         PromptSuggestion(
             label = "Кибер-город 64×64",
             prompt = "rainy neon cyberpunk alley at night with glowing signs on dark blue background",
             size = 64,
             transparent = false,
-        ),
-        PromptSuggestion(
-            label = "Кристалл 32×32",
-            prompt = "faceted electric cyan magic crystal shard with sparkles",
-            size = 32,
-            transparent = true,
-        ),
-        PromptSuggestion(
-            label = "Меч 16×16",
-            prompt = "enchanted emerald sword icon with golden hilt",
-            size = 16,
-            transparent = true,
         ),
     )
 }
@@ -211,6 +292,11 @@ class GenerateRequest(BaseModel):
     seed: Optional[int] = None
     batch_size: int = 1
     transparent_background: bool = True
+    mode: str = "sprite"
+    camera_view: Optional[str] = None
+    action: Optional[str] = None
+    image_base64: Optional[str] = None
+    mask_base64: Optional[str] = None
 
 @app.get("/health")
 def health():
@@ -226,7 +312,7 @@ def generate(req: GenerateRequest):
 
     images_b64 = []
     seeds = []
-    for i in range(max(1, min(req.batch_size, 4))):
+    for i in range(max(1, min(req.batch_size, 8))):
         cur_seed = base_seed + i
         gen = torch.Generator(device=DEVICE).manual_seed(cur_seed)
         img = pipe(
@@ -260,7 +346,7 @@ def generate(req: GenerateRequest):
    выберите протокол «MCP HTTP» и укажите адрес сервера (например, http://192.168.1.50:8081).
 3. Если запускаете обёртку FastAPI / REST:
    оставьте «Bridge REST» — SpriteChat отправит POST /generate с полями:
-   prompt, width, height, steps, guidance_scale, seed, batch_size, engine, image_base64 (если есть референс).
+   prompt, width, height, steps, guidance_scale, seed, batch_size, engine, mode (sprite/rotate/animate/tileset/inpaint), camera_view, action, image_base64, mask_base64.
 4. Убедитесь, что ПК и телефон в одной Wi-Fi сети, а порт открыт в брандмауэре Windows/macOS/Linux.
 5. Узнать локальный IP ПК:
    • Windows: ipconfig (IPv4-адрес)
